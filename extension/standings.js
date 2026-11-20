@@ -60,21 +60,26 @@ async function openStandingsTab(task){
  const showUnofficial=settings.standingsShowUnofficial!==false;
  const url=`https://codeforces.com/${task.section}/${task.contest}/standings/friends/true?showUnofficial=${showUnofficial}`;
  const tab=await ojBrowser.tabs.create({active:true,url});
- let toggled=false,settling=0;
- for(let attempt=0;attempt<120;attempt++){
+ const started=Date.now();let toggled=false,settling=0,retryAt=started+10000,challenge=false;
+ while(Date.now()-started<30000){
   const current=await ojBrowser.tabs.get(tab.id);
   if(current.status==='complete'){
    let replies;
    try{replies=await ojBrowser.scripting.executeScript({target:{tabId:tab.id},func:readStandingsPage,args:[{contest:task.contest,section:task.section,showUnofficial}]});}
-   catch{await new Promise(resolve=>setTimeout(resolve,1000));continue;}
-   const page=replies[0]?.result;
+   catch{}
+   const page=replies?.[0]?.result;
+   challenge=Boolean(page?.challenge);
    if(page?.toggle){
-    if(!toggled){toggled=true;await ojBrowser.scripting.executeScript({target:{tabId:tab.id},func:setStandingsUnofficial});settling=attempt+3;}
-    else if(attempt>settling)throw Error('未能切换 Show unofficial，请在好友榜单页面核对。');
-   }else if(page?.snapshot&&(!toggled||attempt>settling))return page.snapshot;
+    if(!toggled){toggled=true;await ojBrowser.scripting.executeScript({target:{tabId:tab.id},func:setStandingsUnofficial});settling=Date.now()+3000;}
+    else if(Date.now()>=settling)throw Error('未能切换 Show unofficial，请在好友榜单页面核对。');
+   }else if(page?.snapshot&&(!toggled||Date.now()>=settling))return page.snapshot;
+  }
+  if(!challenge&&Date.now()>=retryAt&&(!toggled||Date.now()>=settling)){
+   retryAt=Date.now()+10000;toggled=false;
+   await ojBrowser.tabs.update(tab.id,{url:url+'&ojhelper_retry='+Date.now()}).catch(()=>{});
   }
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
- throw Error('读取好友榜单超时，请检查网页登录、验证或访问权限；已有榜单文件未覆盖。');
+ throw Error(challenge?'好友榜单在 30 秒内未通过网页验证，请在浏览器完成验证后重试。':'Codeforces 好友榜单在 30 秒内未能正常加载（已尝试刷新）。请检查网络、网站状态或登录权限。');
 }
 if(typeof module!=='undefined')module.exports={readStandingsPage,setStandingsUnofficial,openStandingsTab};

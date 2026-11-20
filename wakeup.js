@@ -41,11 +41,15 @@ async function notifyUntilReceived(secret,signal,{notify=notifyBrowser}={}){
    const wait=start+offset-performance.now();
    if(wait>0)await delay(wait,undefined,{signal});
    const remaining=deadline-performance.now();
-   if(signal.aborted||remaining<=0)return;
+   if(signal.aborted)return;
+   if(remaining<=0)break;
    await notify(secret,{timeout:Math.min(250,remaining)});
   }
-  const remaining=deadline-performance.now();
-  if(!signal.aborted&&remaining>0)await delay(remaining,undefined,{signal});
+  // A response from the native host only acknowledges the wake-up message.
+  while(!signal.aborted){
+   await delay(3000,undefined,{signal});
+   if(!signal.aborted)await notify(secret,{timeout:250});
+  }
  }catch(error){if(!signal.aborted)throw error;}
 }
 module.exports={wakeAddress,createWakeListener,notifyBrowser,notifyUntilReceived};

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "oj-helper",
-  "version": "1.14.24",
+  "version": "1.14.33",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",

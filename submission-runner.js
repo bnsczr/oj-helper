@@ -1,17 +1,30 @@
 'use strict';
 const {fork}=require('node:child_process');
 const {randomBytes}=require('node:crypto');
-const {createBridge}=require('./bridge');
+const {createServer}=require('node:http');
+const {createBridgeHandler}=require('./bridge');
 const {notifyUntilReceived}=require('./wakeup');
 const {recordSubmission,preferencesFile}=require('./preferences');
 const {problemLabel,readResult,readSubmissionId}=require('./terminal-ui');
 const {contestReport}=require('./extension/verdict');
 
+function listen(server,port){
+ return new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+}
+function retire(server){
+ return new Promise(resolve=>{
+  const force=setTimeout(()=>server.closeAllConnections(),5000);force.unref();
+  server.close(()=>{clearTimeout(force);resolve();});
+  server.closeIdleConnections();
+ });
+}
+
 async function startSubmission({job,context,secret,token,stateFile=preferencesFile,port=27121,timeout=600000},emit){
  const receipt=new AbortController();
  const deadline=Date.now()+timeout;
  let received=false,posting=false,interrupted=false,closed=false,finalizing=false,id,timer,reminder,postedAt,submittedAt,judgedSummary;
- let records=Promise.resolve();
+ let records=Promise.resolve(),independentTracking=false,released;
+ const releaseSlot=()=>released??=retire(server);
  const save=result=>{
   records=records.then(()=>recordSubmission(context,result.id,result,stateFile))
    .catch(error=>emit({type:'notice',message:'提交记录保存失败：'+error.message}));
@@ -28,16 +41,12 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
   if(closed)return;
   closed=true;receipt.abort();clearTimeout(timer);clearTimeout(reminder);
   await records;
-  await new Promise(resolve=>{
-   const force=setTimeout(()=>server.closeAllConnections(),5000);force.unref();
-   server.close(()=>{clearTimeout(force);resolve();});
-   server.closeIdleConnections();
-  });
+  await Promise.all([releaseSlot(),retire(tracker)]);
   emit({type:'done',code});
  };
  const finish=async event=>{
   if(finalizing)return;
-  finalizing=true;clearTimeout(timer);clearTimeout(reminder);
+  finalizing=true;receipt.abort();clearTimeout(timer);clearTimeout(reminder);
   const result=event.ok&&readResult(event.message);
   if(result)saveVerdict(result,event);
   else if(judgedSummary){
@@ -48,16 +57,23 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
   emit({type:'event',event});
   await stop(event.ok?0:1);
  };
- const server=createBridge({secret,token,job,
-  isCancelled:()=>interrupted&&!posting,
-  beforeSubmit:()=>{if(interrupted&&!posting)return false;posting=true;postedAt??=Date.now();return true;},
+ const handler=createBridgeHandler({secret,token,job,
+  trackingPort:()=>tracker.address().port,
+  onAnnounce:route=>{independentTracking=Boolean(route);},
+  isCancelled:()=>!posting&&(interrupted||finalizing),
+  beforeSubmit:()=>{if(finalizing||(interrupted&&!posting))return false;posting=true;postedAt??=Date.now();return true;},
   onReceive:()=>{received=true;receipt.abort();clearTimeout(reminder);emit({type:'status',message:'浏览器已领取，正在打开提交页'});},
   onEvent:event=>{
    if(finalizing||closed)return;
    clearTimeout(reminder);
    const number=readSubmissionId(event.message)||(/^[1-9]\d*$/.test(String(event.submissionId))?String(event.submissionId):undefined);
    if(Number.isSafeInteger(event.submittedAt)&&event.submittedAt>0&&event.submittedAt<=Date.now())submittedAt=event.submittedAt;
-   if(number&&number!==id){id=number;submittedAt??=postedAt??Date.now();save(entry('pending'));}
+   if(number&&number!==id){
+    id=number;submittedAt??=postedAt??Date.now();save(entry('pending'));
+    // Keep submissions serialized until the new run ID is known, so tabs
+    // submitting to the same problem cannot claim each other's result.
+    if(independentTracking)void releaseSlot();
+   }
    if(event.final){void finish(event);return;}
    if(event.phase==='judged'&&job.verdictMode!=='contest'){
     const result=readResult(event.message);
@@ -70,16 +86,28 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
    if(event.phase==='judged')return records;
   }
  });
+ const server=createServer(handler);
+ const tracker=createServer((req,res)=>{
+  if(/^\/(?:job|claim|result)\?/.test(req.url))return handler(req,res);
+  res.writeHead(404);res.end();
+ });
+ await listen(tracker,0);
  try{
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+  await listen(server,port);
  }catch(error){
-  if(error.code==='EADDRINUSE')throw Error('已有提交正在运行或 27121 端口被占用，请等待完成后重试。');
+  await retire(tracker);
+  if(error.code==='EADDRINUSE')throw Error('浏览器还在确认另一份提交，或任务端口被占用。请等网站确认提交编号后重试。');
   throw error;
  }
  emit({type:'ready',port:server.address().port});
  emit({type:'status',message:'等待浏览器领取'});
  reminder=setTimeout(()=>emit({type:'notice',message:'请确认浏览器正在运行，扩展已配对。配对命令为 submit --pair。'}),45000);
- timer=setTimeout(()=>void finish({message:'等待超时，结果未知。请先核对网站提交记录，避免重复提交。',final:true,ok:false}),timeout);
+ timer=setTimeout(()=>{
+  let message='等待浏览器扩展领取任务超时。请确认浏览器已打开，并检查 oj-helper 扩展的本机连接。';
+  if(posting||id)message='等待超时，结果未知。请先核对网站提交记录，避免重复提交。';
+  else if(received)message='浏览器已领取任务，等待提交页面就绪超时。请检查网页加载和登录状态。';
+  void finish({message,final:true,ok:false});
+ },timeout);
  void notifyUntilReceived(secret,receipt.signal).catch(error=>emit({type:'notice',message:'通知浏览器失败：'+error.message}));
  return {
   interrupt(){
@@ -89,6 +117,7 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
    receipt.abort();clearTimeout(reminder);
    if(!received){void finish({message:'提交已取消。',final:true,ok:false});return;}
    // Let an already-open form receive the cancellation before retiring its bridge.
+   if(independentTracking)void releaseSlot();
    clearTimeout(timer);
    timer=setTimeout(()=>void finish({message:'提交已取消。',final:true,ok:false}),30000);
   }

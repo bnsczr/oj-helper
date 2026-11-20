@@ -83,6 +83,46 @@ test('赛时恢复合并完整提交、保留最近十条，续赛后按首个 A
  assert.deepEqual(state.submissionHistory,[]);
 }));
 
+test('CF 和 QOJ 在两种模式下都不为 CE 加罚时，CE 晚于 AC 返回也不加罚时',async()=>{
+ for(const oj of ['cf','qoj'])for(const mode of ['normal','contest'])await fixture(async({stateFile,add})=>{
+  await selectVerdictMode(mode,stateFile);
+  const url=oj==='cf'?'https://codeforces.com/contest/42':'https://qoj.ac/contest/42',startedAt=Date.now()-30*60000;
+  const problems=['A','B'].map((index,i)=>({index,url:url+'/problem/'+(oj==='cf'?index:123+i)}));
+  await add({action:'prepare-import',oj,url,earlyMapping:true,startedAt,problems});
+  const contexts=problems.map((problem,i)=>submissionStatusContext(readPreferences(stateFile),{oj,contest:'42',problem:oj==='cf'?problem.index:String(123+i),url:problem.url}));
+  const attempt=(index,id,minute,verdict,extra={})=>recordSubmission(contexts[index],id,{id,submittedAt:startedAt+minute*60000,verdict,...extra},stateFile);
+  const ce=oj==='cf'?'Compilation error':'CE';
+  await attempt(0,'101',3,'pending',{state:'pending'});
+  await attempt(0,'101',3,mode==='contest'?'UNKNOW-ERROR':ce,{state:'final',rawVerdict:ce});
+  await attempt(0,'102',10,'Wrong answer',{state:'final'});
+  await attempt(0,'103',23,'Accepted',{state:'final',solved:true});
+  await attempt(1,'104',2,'pending',{state:'pending'});
+  await attempt(1,'105',12,'Accepted',{state:'final',solved:true});
+  await attempt(1,'104',2,mode==='contest'?'UNKNOW-ERROR':'Compile Error',{state:'final',rawVerdict:'COMPILATION_ERROR'});
+  await attempt(1,'106',25,'Compilation error',{state:'final'});
+  const state=await refreshSubmissionStatus(stateFile),board=(oj==='cf'?state:state.qoj).contestBoard;
+  assert.deepEqual(board.problems.map(problem=>[problem.tries,problem.solvedMinutes,problem.penaltyMinutes]),[[3,23,43],[2,12,12]]);
+  assert.equal(board.problems[0].runs['101'],'compiler-error');
+  assert.equal(board.problems[1].runs['104'],'compiler-error');
+ });
+});
+
+test('status 根据保留的 CE 结果修正旧罚时，保留逐题尝试与最近提交',async()=>{
+ for(const oj of ['cf','qoj'])await fixture(async({stateFile,add})=>{
+  const url=oj==='cf'?'https://codeforces.com/contest/42':'https://qoj.ac/contest/42',startedAt=Date.now()-30*60000;
+  await add({action:'prepare-import',oj,url,earlyMapping:true,startedAt,problems:[{index:'A',url:url+'/problem/'+(oj==='cf'?'A':'123')}]});
+  const state=readPreferences(stateFile),profile=oj==='cf'?state:state.qoj,board=profile.contestBoard;
+  Object.assign(board.problems[0],{tries:3,solved:true,solvedRunId:'103',solvedMinutes:23,penaltyMinutes:63,runs:{101:'rejected',102:'rejected',103:'final'}});
+  const history=[{id:'103',boardId:board.id,verdict:'Accepted',solved:true},{id:'102',boardId:board.id,verdict:'Wrong answer'},
+   {id:'101',boardId:board.id,verdict:'UNKNOW-ERROR',rawVerdict:'CE'}];
+  updatePreferences({...(oj==='cf'?{contestBoard:board}:{qoj:{...state.qoj,contestBoard:board}}),submissionHistory:history},stateFile);
+  const restored=await refreshSubmissionStatus(stateFile),fixed=(oj==='cf'?restored:restored.qoj).contestBoard.problems[0];
+  assert.equal(fixed.penaltyMinutes,43);assert.equal(fixed.tries,3);assert.equal(fixed.solved,true);
+  assert.equal(fixed.runs['101'],'compiler-error');assert.deepEqual(restored.submissionHistory,history);
+  assert.equal((oj==='cf'?readPreferences(stateFile):readPreferences(stateFile).qoj).contestBoard.problems[0].penaltyMinutes,43);
+ });
+});
+
 test('QOJ 单题和 Dashboard 只建立提交映射，保留比赛字母和题库数字',()=>fixture(async({directory,stateFile,add})=>{
  const a={url:'https://qoj.ac/contest/42/problem/123',title:'A. Example',statement:'# A. Example',samples};
  const b={url:'https://qoj.ac/contest/42/problem/124',title:'B1. Example',statement:'# B1. Example',samples};

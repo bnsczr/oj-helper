@@ -17,7 +17,13 @@ function readStatement(root=document,source=location.href){
   if(node.nodeType===3)return (node.nodeValue||'').replace(/\u00a0/g,' ');
   const tag=node.nodeName,classes=node.classList;
   if(node===titleNode||classes?.contains('MathJax_Preview')||classes?.contains('MathJax')||classes?.contains('MathJax_Display')||classes?.contains('input-output-copier')||['STYLE','BUTTON','NOSCRIPT'].includes(tag))return '';
-  if(tag==='SCRIPT')return /^math\/tex/.test(node.getAttribute('type')||'')?' $'+(node.textContent||'').trim()+'$ ':'';
+  if(tag==='SCRIPT'){
+   const type=node.getAttribute('type')||'';
+   const tex=(node.textContent||'').trim();
+   if(!/^math\/tex\b/i.test(type)||!tex)return '';
+   if(/\bmode\s*=\s*display\b/i.test(type))return '\n\n$$\n'+tex+'\n$$\n\n';
+   return ' $'+tex+'$ ';
+  }
   if(tag==='BR')return '\n';
   if(tag==='IMG')return '!['+(node.getAttribute('alt')||'图片')+']('+absolute(node.getAttribute('src'))+')';
   if(tag==='PRE'){

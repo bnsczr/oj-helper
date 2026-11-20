@@ -1,7 +1,7 @@
 
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{randomUUID,randomInt}=require('node:crypto');
-const {contestReport,isPenaltyVerdict}=require('./extension/verdict');
+const {contestReport,isCompilationError,isPenaltyVerdict}=require('./extension/verdict');
 const preferencesFile=path.join(__dirname,'.submit-preferences.json');
 const ojModes={cf:{id:'cf',name:'Codeforces',available:true},qoj:{id:'qoj',name:'QOJ',available:true}};
 function ojModeFor(state={}){
@@ -132,18 +132,24 @@ function submissionStatusContext(state,spec){
 }
 function recordContestAttempt(board,target,id,result){
  const problem=board.problems.find(item=>item.target===target);
- if(!problem||problem.solved||result?.submittedAt<board.startedAt)return false;
+ if(!problem||result?.submittedAt<board.startedAt)return false;
+ if(problem.solved&&(!problem.solvedRunId||Number(id)>Number(problem.solvedRunId)||id===problem.solvedRunId&&!result?.solved))return false;
  const runs=problem.runs||{};
  if(!Object.hasOwn(runs,id)&&problem.lastRunId!==id)problem.tries++;
  problem.lastRunId=id;
  const runState=result?.state||(result?'final':'pending');
- runs[id]=board.startedAt&&runState==='final'&&!result.solved&&isPenaltyVerdict(result.rawVerdict??result.verdict)?'rejected':runState;
+ const verdict=result?.rawVerdict??result?.verdict;
+ runs[id]=runState==='final'&&isCompilationError(verdict)?'compiler-error':
+  board.startedAt&&runState==='final'&&!result.solved&&isPenaltyVerdict(verdict)?'rejected':runState;
  problem.runs=runs;
- problem.solved=!!result?.solved;
- if(problem.solved&&board.startedAt&&Number.isSafeInteger(result.submittedAt)){
-  problem.solvedMinutes=Math.floor((result.submittedAt-board.startedAt)/60000);
-  const rejected=Object.values(runs).filter(state=>state==='rejected').length;
-  problem.penaltyMinutes=problem.solvedMinutes+20*rejected;
+ if(result?.solved){
+  problem.solved=true;problem.solvedRunId=id;
+  if(board.startedAt&&Number.isSafeInteger(result.submittedAt))problem.solvedMinutes=Math.floor((result.submittedAt-board.startedAt)/60000);
+ }
+ if(problem.solved){
+  // A later run may be judged first. Keep all attempts up to the earliest AC.
+  for(const run of Object.keys(runs))if(Number(run)>Number(problem.solvedRunId)){delete runs[run];problem.tries--;}
+  if(Number.isSafeInteger(problem.solvedMinutes))problem.penaltyMinutes=problem.solvedMinutes+20*Object.values(runs).filter(state=>state==='rejected').length;
  }
  problem.pending=!problem.solved&&Object.values(runs).includes('pending');
  return true;
@@ -157,6 +163,26 @@ function replayContestSubmissions(board){
  for(const entry of board.submissions)recordContestAttempt(board,entry.target,entry.id,entry);
 }
 function contestRecent(board){return board.submissions.slice(-10).reverse();}
+function refreshContestPenalties(board,history){
+ const records=new Map([...(board.submissions||[]),...history.filter(entry=>entry.boardId===board.id)].map(entry=>[String(entry.id),entry]));
+ let changed=false;
+ for(const problem of board.problems){
+  if(!problem.runs)continue;
+  for(const id of Object.keys(problem.runs)){
+   const entry=records.get(id);
+   if(entry&&(!entry.state||entry.state==='final')&&isCompilationError(entry.rawVerdict??entry.verdict)&&problem.runs[id]!=='compiler-error'){
+    problem.runs[id]='compiler-error';changed=true;
+   }
+  }
+  if(board.startedAt&&problem.solved&&Number.isSafeInteger(problem.solvedMinutes)){
+   const penalty=problem.solvedMinutes+20*Object.values(problem.runs).filter(state=>state==='rejected').length;
+   if(problem.penaltyMinutes!==penalty){problem.penaltyMinutes=penalty;changed=true;}
+  }
+  const pending=!problem.solved&&Object.values(problem.runs).includes('pending');
+  if(problem.pending!==pending){problem.pending=pending;changed=true;}
+ }
+ return changed;
+}
 async function recoverContestSubmissions({oj,importId,session},file=preferencesFile){
  const {startedAt,endsAt,participant,submissions}=session||{};
  if(oj!=='cf'||!importId||!Number.isSafeInteger(startedAt)||startedAt<=0||startedAt>Date.now()||
@@ -270,7 +296,8 @@ async function refreshSubmissionStatus(file=preferencesFile){
    board.problems.forEach((problem,index)=>{problem.headerColor=colors[index];});
    board.colorVersion=3;
   }
-  if(board&&(restored||unknown.size||recolor)){
+  const corrected=board&&refreshContestPenalties(board,state.submissionHistory||[]);
+  if(board&&(restored||unknown.size||recolor||corrected)){
    if(unknown.size){
     if(board.submissions){
      board.submissions=board.submissions.map(entry=>unknown.has(entry.id)&&entry.state==='pending'?{...entry,state:'unknown',verdict:'UNKNOW'}:entry);

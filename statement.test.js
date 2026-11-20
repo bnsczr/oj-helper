@@ -11,6 +11,7 @@ test('题面 Markdown 保留段落、数学公式、图片及全部样例，过�
  const statement=element('DIV',[
   element('DIV',[title,element('DIV',['time limit per test'],['property-title']),'2 seconds'],['header']),
   element('P',['Compute ',element('SPAN',['duplicate preview'],['MathJax_Preview']),element('SCRIPT',['a_i + b'],[],{type:'math/tex'}),element('SPAN',['duplicate math'],['MathJax']),' now.']),
+  element('SCRIPT',['\\sum_{i=1}^n a_i'],[],{type:'math/tex; mode=display'}),
   element('DIV',['Input'],['section-title']),element('P',['Two integers.']),
   element('IMG',[],[],{src:'/images/test.png',alt:'diagram'}),
   element('A',['Explanation'],[],{href:'/contest/2278'}),
@@ -26,6 +27,7 @@ test('题面 Markdown 保留段落、数学公式、图片及全部样例，过�
  // This is the same self-contained function that Chrome serializes into a tab.
  const fn=vm.runInNewContext('('+readStatement.toString()+')',{URL});const result=fn(statement,url);
  assert.match(result,/# A\. A test/);assert.match(result,/\$a_i \+ b\$/);assert.match(result,/## Input/);
+ assert.ok(result.includes('\n$$\n\\sum_{i=1}^n a_i\n$$\n'));
  assert.match(result,/!\[diagram\]\(https:\/\/codeforces.com\/images\/test.png\)/);
  assert.match(result,/\[Explanation\]\(https:\/\/codeforces.com\/contest\/2278\)/);
  assert.match(result,/```text\n1\n\n2\n```/);assert.match(result,/```text\n3\n```/);assert.match(result,/```text\n4\n```/);assert.match(result,/```text\n5\n```/);

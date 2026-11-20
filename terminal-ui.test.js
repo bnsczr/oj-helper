@@ -44,7 +44,8 @@ test('比赛结果按规则着色，QOJ 的复合结果整条为黄色',()=>{
  for(const [oj,verdict,label,color] of [
   ['cf','Accepted','CORRECT',32],['cf','TLE','TIME-LIMIT',31],['cf','RE','RUN-ERROR',31],
   ['cf','Wrong answer on test 9','WRONG-ANSWER',31],['qoj','WA','WRONG-ANSWER',31],
-  ['cf','MLE','MEMORY-LIMIT',31],['cf','ILE','IDLENESS-LIMIT',31],['cf','CE','UNKNOW-ERROR',33],
+  ['cf','MLE','MEMORY-LIMIT',31],['cf','ILE','IDLENESS-LIMIT',31],['cf','CE','COMPILATION-ERROR',33],
+  ['cf','Compilation error','COMPILATION-ERROR',33],['qoj','CE','COMPILATION-ERROR',33],['qoj','Compile Error','COMPILATION-ERROR',33],
   ['cf','Pretests passed','UNKNOW-ERROR',33],['qoj','TL','TIME-LIMIT',31],['qoj','AC，TL','CORRECT, TIME-LIMIT',33],
   ['qoj','CORRECT, TIME-LIMIT','CORRECT, TIME-LIMIT',33],['qoj','AC, WA','CORRECT, WRONG-ANSWER',33]
  ]){
@@ -128,6 +129,18 @@ test('普通模式保留评测原文和颜色，不换行空格不会挤偏耗�
  const rows=output.replace(/\x1b\[\d+m/g,'').split('\n').filter(line=>line.startsWith('#'));
  const separators=row=>Array.from(row.matchAll(/\|/g),match=>match.index);
  assert.deepEqual(separators(rows[0]),separators(rows[1]));
+});
+
+test('CF 与 QOJ 的已有编译错误记录切换到比赛模式显示黄色 COMPILATION-ERROR',()=>{
+ for(const site of [{id:'cf',name:'Codeforces'},{id:'qoj',name:'QOJ'}]){
+  const history=[{id:'101',state:'final',verdict:'UNKNOW-ERROR',rawVerdict:site.id==='cf'?'Compilation error':'CE',time:'0 ms',memory:'0 KB'}];
+  for(const contest of [false,true,false]){
+   let output='';
+   showSubmissionStatus({site,contest,history},{output:{isTTY:true,columns:120,write:value=>output+=value},env:{}});
+   assert.ok(output.includes('\x1b[33m'+(contest?'COMPILATION-ERROR':history[0].rawVerdict)+'\x1b[0m'));
+   assert.doesNotMatch(output,/UNKNOW-ERROR/);assert.match(output,/#101/);
+  }
+ }
 });
 
 test('先输出评测结论，checker 返回后只补充详情',()=>{

@@ -104,6 +104,14 @@ function readQojProblemPage(root=document,value=location.href){
  const contests=Array.from(root.querySelectorAll('a[href]')).map(link=>{try{return qojDashboard(new URL(link.getAttribute('href'),value).href)?.contest;}catch{return null;}}).filter(Boolean);
  return {problem:{url:target.url,title:title.textContent.replace(/\s+/g,' ').trim(),statement:'# '+title.textContent.replace(/\s+/g,' ').trim()+'\n\n[QOJ 题目]('+target.url+')\n\n'+(pdfUrl?'':qojMarkdown(tab,value)),samples,pdfUrl,attachmentUrl,contests:Array.from(new Set(contests)),...(multiSource?{multiSource:true}:{})}};
 }
+function qojProgressText(html){
+ if(typeof html!=='string'||!html.trim())return null;
+ const template=document.createElement('template');template.innerHTML=html;
+ const text=qojText(template.content).replace(/\s+/g,' ').trim();
+ const test=/\b(?:judging|running|testing)(?:\s+on)?\s+(?:(extra|sample|hack)\s+)?test(?:\s*(?:case|point))?\s*[#:]?\s*([1-9]\d*)\b/i.exec(text);
+ if(test)return 'Running on '+(test[1]?test[1].toLowerCase()+' ':'')+'test '+test[2];
+ return /^(?:judging|compiling|waiting|in queue|pending)(?:[.\s…]*)$/i.test(text)?text:null;
+}
 function qojSubmissionRows(root=document){
  const rows=[];
  for(const row of root.querySelectorAll('table tbody tr')){
@@ -113,7 +121,8 @@ function qojSubmissionRows(root=document){
   const value=name=>{const index=headers.indexOf(name);return index>=0?cells[index]?.textContent.trim()||'':'';};
   let target=null;for(const a of row.querySelectorAll('a[href]'))try{target=qojTarget(new URL(a.getAttribute('href'),location.href).href);break;}catch{}
   const who=row.querySelector('a[href*="/user/profile/"]'),score=row.querySelector('.uoj-score');
-  rows.push({id:Number(match[1]),problem:target?.problem,contest:target?.contest,handle:who?.textContent.trim(),verdict:value('result'),score:score?.getAttribute('data-score'),fullScore:score?.getAttribute('data-full'),time:value('time'),memory:value('memory'),language:value('language'),url:'https://qoj.ac/submission/'+match[1]});
+  const progress=qojProgressText(root.querySelector('#status_details_'+match[1])?.innerHTML);
+  rows.push({id:Number(match[1]),problem:target?.problem,contest:target?.contest,handle:who?.textContent.trim(),verdict:value('result'),progress,score:score?.getAttribute('data-score'),fullScore:score?.getAttribute('data-full'),time:value('time'),memory:value('memory'),language:value('language'),url:'https://qoj.ac/submission/'+match[1]});
  }
  return rows;
 }
@@ -146,4 +155,4 @@ function readQojExternalStandings(expected){
  const headers=cells(rows[0]);if(!headers.length)return {waiting:true};
  return {snapshot:{oj:'qoj',kind:'external-standings',contest:expected.contest,section:'contest',contestUrl,url:location.href,title:document.querySelector('h2,h1')?.textContent.trim()||'External Standings',description:'',handle:null,headers,rows:rows.slice(1).map(cells),pages:[],capturedAt:new Date().toISOString()}};
 }
-if(typeof module!=='undefined')module.exports={qojText,qojAccount,qojBlocked,qojSourceForm,readQojDashboard,qojMarkdown,readQojProblemPage,qojSubmissionRows,qojFinalVerdict,readQojJudgement,readQojExternalStandings};
+if(typeof module!=='undefined')module.exports={qojText,qojAccount,qojBlocked,qojSourceForm,readQojDashboard,qojMarkdown,readQojProblemPage,qojProgressText,qojSubmissionRows,qojFinalVerdict,readQojJudgement,readQojExternalStandings};

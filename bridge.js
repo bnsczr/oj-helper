@@ -1,9 +1,9 @@
 'use strict';
 const http=require('node:http');
-function createBridge({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>{},isCancelled=()=>false,beforeSubmit=()=>true}) {
-  let announced=false,received=false,claimed=false,done=false,retryAt=0;
+function createBridgeHandler({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>{},isCancelled=()=>false,beforeSubmit=()=>true,trackingPort=()=>undefined}) {
+  let announced=false,received=false,claimed=false,done=false,retryAt=0,route;
   const receive=()=>{if(!received){received=true;onReceive();}};
-  return http.createServer((req,res)=>{
+  return (req,res)=>{
     res.setHeader('Content-Type','application/json');
     res.setHeader('Cache-Control','no-store');
     const u=new URL(req.url,'http://127.0.0.1');
@@ -13,10 +13,11 @@ function createBridge({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>
       if(job.oj==='qoj'&&!String(req.headers['x-oj-helper-platforms']||'cf').split(',').includes('qoj'))return send(200,{});
       if(job.oj!=='qoj'&&job.section==='gym'&&!job.action&&req.headers['x-oj-helper-gym']!=='1')return send(200,{});
       if(job.verdictMode==='contest'&&req.headers['x-oj-helper-contest-mode']!=='1')return send(200,{});
-      if(done||received||announced&&Date.now()<retryAt)return send(200,{});
+      const supportsTracking=req.headers['x-oj-helper-tracking-port']==='1';
+      if(done||received||announced&&(Date.now()<retryAt||route&&!supportsTracking))return send(200,{});
       retryAt=!job.action&&req.headers['x-oj-helper-receipt']==='1'?Date.now()+700:Infinity;
-      if(!announced){announced=true;onAnnounce();}
-      return send(200,{key:`27121:${token}`,oj:job.oj,action:job.action,section:job.section,contest:job.contest,problem:job.problem});
+      if(!announced){route=supportsTracking?trackingPort():undefined;announced=true;onAnnounce(route);}
+      return send(200,{key:`27121:${token}`,oj:job.oj,action:job.action,section:job.section,contest:job.contest,problem:job.problem,trackingPort:route});
     }
     if(req.method==='GET'&&u.pathname==='/health')return req.headers.authorization===`Bearer ${secret}`?send(200,{ready:true,announced,claimed,done}):send(403,{});
     if(u.searchParams.get('token')!==token)return send(403,{});
@@ -28,6 +29,7 @@ function createBridge({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>
       req.on('data',chunk=>{if(oversized)return;size+=chunk.length;if(size>limit){oversized=true;chunks.length=0;send(413,{error:'结果内容过大'});return;}chunks.push(chunk);});
       req.on('end',()=>{
         if(oversized)return;
+        if(done)return send(404,{});
         let event;
         try{event=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(typeof event.message!=='string')throw Error();}catch{return send(400,{});}
         // This acknowledgement is the last gate before the browser clicks Submit.
@@ -42,6 +44,7 @@ function createBridge({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>
       });return;
     }
     send(404,{});
-  });
+  };
 }
-module.exports={createBridge};
+const createBridge=options=>http.createServer(createBridgeHandler(options));
+module.exports={createBridge,createBridgeHandler};

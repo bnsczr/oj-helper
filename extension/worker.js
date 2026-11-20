@@ -1,23 +1,99 @@
 var ojBrowser=globalThis.browser??globalThis.chrome;
 if(typeof importScripts==='function')importScripts('qoj.js','qoj-page.js','qoj-worker.js','problem.js','dashboard.js','standings.js');
-let lastSubmissionKey;
+const openedSubmissions=new Map();
+const trackingKey=key=>'submission-route:'+key;
+const cfPageWatches=new Map();
+function stopCfPageRetry(watch){
+  clearTimeout(watch.retry);clearTimeout(watch.timeout);watch.load=null;
+}
+function forgetCfPage(key){
+  const watch=cfPageWatches.get(key);if(!watch)return;
+  stopCfPageRetry(watch);cfPageWatches.delete(key);
+}
+function watchCfPage(watch,path){
+  const url=new URL(path,'https://codeforces.com');
+  if(url.origin!=='https://codeforces.com'||!/^\/(?:problemset\/(?:status|submit)|(?:contest|gym)\/[1-9]\d*\/(?:my|status|submit))\/?$/.test(url.pathname))return;
+  url.hash='';
+  if(watch.load?.url===url.href)return;
+  stopCfPageRetry(watch);
+  const load={url:url.href,attempt:0};watch.load=load;
+  const retry=()=>{
+    if(watch.load!==load)return;
+    if(Number.isInteger(watch.tabId)){
+      // Use a fresh GET. Replaying a navigation which followed Submit could
+      // otherwise resend the previous form POST.
+      const next=new URL(load.url);next.searchParams.set('ojhelper_retry',String(Date.now()));next.hash='cfhelper='+watch.key;
+      void ojBrowser.tabs.update(watch.tabId,{url:next.href}).catch(()=>{});
+    }
+    if(++load.attempt<2)watch.retry=setTimeout(retry,10000);
+  };
+  watch.retry=setTimeout(retry,10000);
+  watch.timeout=setTimeout(()=>{
+    if(watch.load!==load)return;
+    const entry=openedSubmissions.get(watch.key);if(entry)entry.failed=true;
+    forgetCfPage(watch.key);
+    const page=url.pathname.endsWith('/submit')?'提交表单':'个人提交记录';
+    const message=`Codeforces ${page}在 30 秒内未能正常加载（已尝试刷新）。请检查网络或网站状态。`+(watch.posting?'提交可能已发出，请先核对网站记录，避免重复提交。':'本次未继续提交。');
+    void fetch(`${watch.base}/result?token=${watch.token}`,{method:'POST',body:JSON.stringify({message,final:true,ok:false}),signal:AbortSignal.timeout(3000)})
+      .then(()=>ojBrowser.storage.session?.remove(trackingKey(watch.key))).catch(()=>{});
+  },30000);
+}
+ojBrowser.tabs?.onRemoved?.addListener(id=>{
+  for(const [key,watch] of cfPageWatches)if(watch.tabId===id)forgetCfPage(key);
+});
 async function openSubmissionTask(task,url){
   const token=task.key.split(':')[1];
-  const duplicate=lastSubmissionKey===task.key;
-  lastSubmissionKey=task.key;
-  await fetch('http://127.0.0.1:27121/claim?token='+token,{method:'POST',signal:AbortSignal.timeout(700)}).catch(()=>{});
-  if(duplicate)return;
-  try{await ojBrowser.tabs.create({active:false,url});}
-  catch(error){
-    const result={message:'无法打开提交页面：'+error.message,final:true,ok:false};
-    await fetch('http://127.0.0.1:27121/result?token='+token,{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(700)});
+  const port=task.trackingPort??27121;
+  if(!Number.isInteger(port)||port<1024||port>65535)return;
+  const now=Date.now();
+  for(const [key,entry] of openedSubmissions)if(entry.expires<=now)openedSubmissions.delete(key);
+  if(openedSubmissions.has(task.key))return;
+  openedSubmissions.set(task.key,{expires:now+1200000});
+  const session=ojBrowser.storage.session,key=trackingKey(task.key),base=`http://127.0.0.1:${port}`;
+  try{
+    if(task.trackingPort){
+      const entries=await session.get(null);
+      const expired=Object.keys(entries).filter(key=>key.startsWith('submission-route:')&&entries[key].expires<=now);
+      if(expired.length)await session.remove(expired);
+      await session.set({[key]:{port,expires:now+1200000}});
+    }
+    await fetch(`${base}/claim?token=${token}`,{method:'POST',signal:AbortSignal.timeout(700)}).catch(()=>{});
+    let watch;
+    if(task.oj!=='qoj'){
+      watch={key:task.key,token,base,initial:url};cfPageWatches.set(task.key,watch);watchCfPage(watch,url);
+    }
+    try{const tab=await ojBrowser.tabs.create({active:false,url});if(watch)watch.tabId??=tab?.id;}
+    catch(error){
+      forgetCfPage(task.key);
+      const result={message:'无法打开提交页面：'+error.message,final:true,ok:false};
+      if(task.trackingPort)await session.remove(key);
+      await fetch(`${base}/result?token=${token}`,{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(700)});
+    }
+  }catch(error){
+    openedSubmissions.delete(task.key);
+    throw error;
+  }
+}
+let pendingRead=false,pollQueued=false;
+async function readPendingTask(){
+  if(pendingRead){pollQueued=true;return;}
+  pendingRead=true;
+  try{
+    const {bridgeSecret}=await ojBrowser.storage.local.get('bridgeSecret');if(!bridgeSecret)return;
+    const headers={Authorization:`Bearer ${bridgeSecret}`,'X-Oj-Helper-Platforms':'cf,qoj','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Gym':'1','X-Oj-Helper-Receipt':'1'};
+    if(ojBrowser.storage.session)headers['X-Oj-Helper-Tracking-Port']='1';
+    const r=await fetch('http://127.0.0.1:27121/pending',{headers,cache:'no-store',signal:AbortSignal.timeout(900)});if(!r.ok)return;
+    return await r.json();
+  }finally{
+    pendingRead=false;
+    // A native notification can arrive while an earlier empty poll is pending.
+    // Preserve that notification and check again as soon as the read completes.
+    if(pollQueued){pollQueued=false;void poll();}
   }
 }
 async function poll(){
   try{
-    const {bridgeSecret}=await ojBrowser.storage.local.get('bridgeSecret');if(!bridgeSecret)return;
-    const r=await fetch('http://127.0.0.1:27121/pending',{headers:{Authorization:`Bearer ${bridgeSecret}`,'X-Oj-Helper-Platforms':'cf,qoj','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Gym':'1','X-Oj-Helper-Receipt':'1'},cache:'no-store',signal:AbortSignal.timeout(900)});if(!r.ok)return;
-    const task=await r.json();if(!/^27121:[a-f0-9]{48}$/.test(task.key))return;
+    const task=await readPendingTask();if(!task||!/^27121:[a-f0-9]{48}$/.test(task.key))return;
     if(task.oj==='qoj'&&task.action==='qoj-inspect'){
       const pages=[];const tabs=await ojBrowser.tabs.query({url:'https://qoj.ac/*'});
       for(const tab of tabs){try{await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'正在读取页面结构：'+tab.url})});const result=await qojScript({target:{tabId:tab.id},func:inspectQojPage});if(result[0]?.result)pages.push(result[0].result);}catch(error){pages.push({url:tab.url,error:error.message});}}
@@ -68,29 +144,48 @@ async function poll(){
   }catch{}
 }
 ojBrowser.alarms.create('cfhelper-poll',{periodInMinutes:0.5});
-let wakePort=null,wakeConnecting=false,reconnectTimer,reconnectDelay=200;
+let wakePort=null,wakeReady=false,wakeConnecting=false,reconnectTimer,reconnectDelay=200,taskCheckTimer;
+function scheduleTaskCheck(){
+  if(taskCheckTimer!==undefined||typeof setTimeout!=='function')return;
+  // Localhost only: native notifications remain immediate. This backup also
+  // works during extension reloads or when the native connection silently hangs.
+  taskCheckTimer=setTimeout(()=>{
+    taskCheckTimer=undefined;void poll();void connectWakeup();scheduleTaskCheck();
+  },wakeReady?2000:1000);
+  taskCheckTimer?.unref?.();
+}
 function reconnectWakeup(){
   if(reconnectTimer)return;
   reconnectTimer=setTimeout(()=>{reconnectTimer=undefined;connectWakeup();},reconnectDelay);
-  reconnectDelay=Math.min(reconnectDelay*2,30000);
+  reconnectTimer?.unref?.();
+  reconnectDelay=Math.min(reconnectDelay*2,2000);
 }
 async function connectWakeup(){
-  if(!ojBrowser.runtime.connectNative||wakePort||wakeConnecting)return;
+  if(!ojBrowser.runtime.connectNative||wakePort||wakeConnecting||reconnectTimer)return;
   wakeConnecting=true;
   try{
     const {bridgeSecret}=await ojBrowser.storage.local.get('bridgeSecret');if(!bridgeSecret)return;
-    const port=ojBrowser.runtime.connectNative('com.codeforces_helper.local');wakePort=port;
+    const port=ojBrowser.runtime.connectNative('com.codeforces_helper.local');wakePort=port;wakeReady=false;
+    const readyTimer=typeof setTimeout==='function'?setTimeout(()=>{
+      if(wakePort!==port||wakeReady)return;
+      wakePort=null;wakeReady=false;try{port.disconnect();}catch{}
+      reconnectWakeup();void poll();
+    },1500):undefined;
+    readyTimer?.unref?.();
+    const clearReadyTimer=()=>{if(readyTimer!==undefined)clearTimeout(readyTimer);};
     port.onMessage.addListener(message=>{
       if(wakePort!==port)return;
-      if(message.event==='ready'||message.event==='bridge-ready'){reconnectDelay=200;poll();}
-      else if(message.error){wakePort=null;port.disconnect();reconnectWakeup();}
+      if(message.event==='ready'||message.event==='bridge-ready'){clearReadyTimer();wakeReady=true;reconnectDelay=200;poll();}
+      else if(message.error){clearReadyTimer();wakePort=null;wakeReady=false;try{port.disconnect();}catch{}reconnectWakeup();}
     });
     port.onDisconnect.addListener(()=>{
       void ojBrowser.runtime.lastError;
-      if(wakePort===port){wakePort=null;reconnectWakeup();}
+      clearReadyTimer();
+      if(wakePort===port){wakePort=null;wakeReady=false;reconnectWakeup();}
     });
     port.postMessage({action:'watch',secret:bridgeSecret});
   }catch{
+    wakeReady=false;
     if(wakePort){const old=wakePort;wakePort=null;try{old.disconnect();}catch{}}
     reconnectWakeup();
   }
@@ -101,7 +196,7 @@ ojBrowser.storage.onChanged?.addListener((changes,area)=>{
   if(area==='local'&&changes.bridgeSecret){
     if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=undefined;}
     reconnectDelay=200;
-    if(wakePort){const old=wakePort;wakePort=null;old.disconnect();}
+    if(wakePort){const old=wakePort;wakePort=null;wakeReady=false;try{old.disconnect();}catch{}}
     connectWakeup();poll();
   }
 });
@@ -110,7 +205,7 @@ async function restoreShortcuts(){
   const tabs=await ojBrowser.tabs.query({url:['https://codeforces.com/*','https://www.codeforces.com/*','https://qoj.ac/*']});
   await Promise.allSettled(tabs.filter(tab=>Number.isInteger(tab.id)).map(tab=>ojBrowser.scripting.executeScript({target:{tabId:tab.id},files:[...(tab.url?.startsWith('https://qoj.ac/')?['qoj.js','qoj-page.js','qoj-worker.js']:[]),'problem.js','samples.js','statement.js','open-settings.js','dashboard.js','shortcut.js']})));
 }
-function start(){poll();connectWakeup();restoreShortcuts().catch(()=>{});}
+function start(){poll();connectWakeup();scheduleTaskCheck();restoreShortcuts().catch(()=>{});}
 async function recoverAfterUpdate(details){
   const parts=details?.previousVersion?.split('.').map(Number);
   const legacy=parts&&parts[0]===1&&(parts[1]<5||(parts[1]===5&&parts[2]===0));
@@ -164,10 +259,28 @@ ojBrowser.runtime.onMessage.addListener((m,s,reply)=>{
   const qojSource=m.oj==='qoj'&&s.url?.startsWith('https://qoj.ac/');
   if((!qojSource&&!s.url?.startsWith('https://codeforces.com/'))||!/^27121:[a-f0-9]{48}$/.test(m.key))return;
   (async()=>{
+    if(openedSubmissions.get(m.key)?.failed)throw Error('网页加载超时，任务已停止');
+    const watch=!qojSource&&cfPageWatches.get(m.key);
+    if(watch&&Number.isInteger(s.tab?.id)){
+      if(watch.tabId!==undefined&&watch.tabId!==s.tab.id)throw Error('提交任务与网页标签不匹配');
+      watch.tabId=s.tab.id;
+    }
+    if(m.cfPage){
+      if(watch&&m.cfPage==='ready')stopCfPageRetry(watch);
+      if(watch&&m.cfPage==='loading')watchCfPage(watch,m.path);
+      return {data:{}};
+    }
+    if(watch&&m.attention)stopCfPageRetry(watch);
     if(m.attention&&s.tab){await ojBrowser.tabs.update(s.tab.id,{active:true});await ojBrowser.windows.update(s.tab.windowId,{focused:true});}
-    const [port,token]=m.key.split(':');
+    const [,token]=m.key.split(':');
+    const key=trackingKey(m.key),session=ojBrowser.storage.session;
+    const route=session?(await session.get(key))[key]:null;
+    const port=route?.port??27121;
     const r=await fetch(`http://127.0.0.1:${port}/${m.result?'result':'job'}?token=${token}`,m.result?{method:'POST',body:JSON.stringify(m.result)}:{});
     if(!r.ok)throw Error('本机任务不存在或已领取');const data=await r.json();
+    if(watch&&m.result?.phase==='submitting'&&!data.cancelled){watch.posting=true;watchCfPage(watch,m.statusPath||watch.initial);}
+    if(m.result?.final)forgetCfPage(m.key);
+    if(m.result?.final&&route)void session.remove(key).catch(()=>{});
     if(m.result?.final&&m.result?.ok&&s.tab)setTimeout(()=>ojBrowser.tabs.remove(s.tab.id).catch(()=>{}),500);
     return {data};
   })().then(reply).catch(e=>reply({error:e.message}));return true;

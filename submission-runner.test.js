@@ -73,6 +73,14 @@ test('已提交但无法取得结果，超时存为 UNKNOW 且只计一次 try',
  assert.equal(state.contestBoard.problems[0].tries,1);assert.equal(state.contestBoard.problems[0].pending,false);
 },{timeout:350}));
 
+for(const claimed of [false,true])test(claimed?'浏览器已领取时提示页面就绪超时':'浏览器未领取时提示本机连接超时',()=>workerFixture(async({request,read,messages,exit})=>{
+ if(claimed)await request('job');
+ await exit();
+ const result=messages.find(message=>message.event?.final).event;
+ assert.match(result.message,claimed?/等待提交页面就绪超时/:/等待浏览器扩展领取任务超时/);
+ assert.deepEqual(read().submissionHistory,[]);
+},{timeout:800}));
+
 test('checker 等待超时时保留已回报的评测结论',()=>workerFixture(async({request,read,exit,messages})=>{
  await request('job');
  await request('result',{message:'提交编号：102'});
@@ -117,8 +125,11 @@ test('评测进程异常退出后 status 会把确认提交的 pending 转为 UN
  assert.equal(state.contestBoard.problems[0].pending,false);
 }));
 
-test('前台 SIGINT 返回并退出后，独立评测进程仍能接收结果',async()=>{
+test('第一份 pending 时 Ctrl+C，下一份同题提交可立即领取且两份结果独立保存',async()=>{
  const fixture=setup();
+ const startedAt=Date.now()-4*60000;
+ const state=readPreferences(fixture.stateFile);
+ updatePreferences({contestBoard:{...state.contestBoard,startedAt}},fixture.stateFile);
  const reservation=require('node:net').createServer();
  await new Promise(resolve=>reservation.listen(0,'127.0.0.1',resolve));
  fixture.options.port=reservation.address().port;
@@ -133,27 +144,56 @@ test('前台 SIGINT 返回并退出后，独立评测进程仍能接收结果',a
   process.send({type:'returned',code},()=>process.disconnect());
  });
  `);
- const child=fork(foreground,[],{windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
- const messages=[];let exited=false,finished=false;
- child.on('message',message=>messages.push(message));child.once('exit',()=>{exited=true;});
- const request=(route,body)=>fetch('http://127.0.0.1:'+fixture.options.port+'/'+route+'?token='+fixture.options.token,{...(body?{method:'POST',body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(2000)}).then(response=>response.json());
- child.send(fixture.options);
+ const foregrounds=[];
+ function launch(source){
+  const child=fork(foreground,[],{windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
+  const run={child,messages:[],exited:false};foregrounds.push(run);
+  child.on('message',message=>run.messages.push(message));child.once('exit',()=>{run.exited=true;});
+  child.send({...fixture.options,job:{...fixture.options.job,source}});
+  return run;
+ }
+ async function claim(run){
+  await until(()=>run.messages.some(message=>message.type==='status'&&message.message==='等待浏览器领取'));
+  const task=await fetch('http://127.0.0.1:'+fixture.options.port+'/pending',{headers:{Authorization:'Bearer paired','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Tracking-Port':'1'},signal:AbortSignal.timeout(2000)}).then(response=>response.json());
+  assert.notEqual(task.trackingPort,fixture.options.port);
+  const token=task.key.split(':')[1];
+  const request=async(route,body,method=body?'POST':'GET')=>{
+   const response=await fetch('http://127.0.0.1:'+task.trackingPort+'/'+route+'?token='+token,{method,body:body&&JSON.stringify(body),signal:AbortSignal.timeout(2000)});
+   assert.equal(response.status,200);
+   return response.json();
+  };
+  await request('claim',undefined,'POST');
+  return {port:task.trackingPort,request};
+ }
+ let finished=false;
  try{
-  await until(()=>messages.some(message=>message.type==='status'&&message.message==='等待浏览器领取'));
-  // runSubmission generates its own token. Read public metadata as the paired browser.
-  const task=await fetch('http://127.0.0.1:'+fixture.options.port+'/pending',{headers:{Authorization:'Bearer paired','X-Oj-Helper-Contest-Mode':'1'},signal:AbortSignal.timeout(2000)}).then(response=>response.json());
-  fixture.options.token=task.key.split(':')[1];
-  await request('job');
-  await request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
-  child.send({type:'interrupt'});
-  await until(()=>exited);
-  assert.equal(messages.find(message=>message.type==='returned').code,130);
-  await request('result',{message:'提交编号：103'});
-  await request('result',{message:'提交 103：WRONG-ANSWER',final:true,ok:true});
-  await until(()=>readPreferences(fixture.stateFile).submissionHistory?.[0]?.state==='final');finished=true;
-  assert.equal(readPreferences(fixture.stateFile).submissionHistory[0].verdict,'WRONG-ANSWER');
+  const first=launch('int main(){return 1;}'),a=await claim(first);
+  assert.equal((await a.request('job')).source,'int main(){return 1;}');
+  await a.request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
+  await a.request('result',{message:'提交编号：103',submittedAt:startedAt+60_000});
+  await until(()=>first.messages.some(message=>message.type==='event'&&message.message?.message==='提交编号：103'));
+  first.child.send({type:'interrupt'});
+  await until(()=>first.exited);
+  assert.equal(first.messages.find(message=>message.type==='returned').code,130);
+  const second=launch('int main(){return 0;}'),b=await claim(second);
+  assert.notEqual(a.port,b.port);
+  assert.equal((await b.request('job')).source,'int main(){return 0;}');
+  await b.request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
+  await b.request('result',{message:'提交编号：104',submittedAt:startedAt+120_000});
+  await until(()=>readPreferences(fixture.stateFile).submissionHistory?.length===2);
+  const history=()=>readPreferences(fixture.stateFile).submissionHistory.map(({id,verdict})=>[id,verdict]);
+  assert.deepEqual(history(),[['104','pending'],['103','pending']]);
+  await b.request('result',{message:'提交 104：CORRECT',final:true,ok:true});
+  await until(()=>second.exited);
+  assert.equal(second.messages.find(message=>message.type==='returned').code,0);
+  assert.deepEqual(history(),[['104','CORRECT'],['103','pending']]);
+  await a.request('result',{message:'提交 103：WRONG-ANSWER',final:true,ok:true});
+  await until(()=>history()[1][1]==='WRONG-ANSWER');finished=true;
+  assert.deepEqual(history(),[['104','CORRECT'],['103','WRONG-ANSWER']]);
+  const problem=readPreferences(fixture.stateFile).contestBoard.problems[0];
+  assert.equal(problem.solved,true);assert.equal(problem.tries,2);assert.equal(problem.penaltyMinutes,22);
  }finally{
-  if(!exited){child.kill();await until(()=>exited);}
+  for(const run of foregrounds)if(!run.exited){run.child.kill();await until(()=>run.exited);}
   if(!finished)await delay(fixture.options.timeout+100);
   fs.rmSync(fixture.directory,{recursive:true,force:true});
  }

@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const {qojTarget,qojDashboard}=require('./extension/qoj');
+const {verdictRefreshInterval}=require('./extension/verdict');
 const {page,account,form,submission,card,zip,pdfDocument}=require('./test-support/qoj-fixtures');
 const {zipSamples,createQojFiles}=require('./qoj-files');
 const {readPreferences,resetCliState,languageFor,fileKey}=require('./preferences');
@@ -95,7 +96,7 @@ test('QOJ 浏览器任务按账号、题目、语言核对且单次点击，完�
  const store=new Map(),events=[],navigations=[];let clicks=0;
  const job={oj:'qoj',problem:'123',contest:'42',url:'https://qoj.ac/contest/42/problem/123',source:'int main(){}',language:'C++23',fileName:'A.cpp'};
  const script=fs.readFileSync(require.resolve('./extension/qoj-content'),'utf8');
- const shared={sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},history:{replaceState:()=>{}},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}return {data:job};}}},setTimeout:callback=>setImmediate(callback)};
+ const shared={verdictRefreshInterval,sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},history:{replaceState:()=>{}},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}return {data:job};}}},setTimeout:callback=>setImmediate(callback)};
  let current=page(account+submission(100),'https://qoj.ac/contest/42/submissions#qojhelper=27121:'+'a'.repeat(48),shared);current.context.location.assign=url=>navigations.push(url);
  await vm.runInContext(script,current.context);assert.deepEqual(navigations,[job.url]);
  const FakeFile=class{constructor(chunks,name){this.source=chunks.join('');this.name=name;}};
@@ -109,6 +110,19 @@ test('QOJ 浏览器任务按账号、题目、语言核对且单次点击，完�
  shared.chrome.runtime.sendMessage=send;
  store.set('ojhelper-qoj-key','27121:'+'a'.repeat(48));store.set('ojhelper-qoj-draft',draft);
  await vm.runInContext(script,current.context);assert.equal(clicks,1);
+ // QOJ's post-submit redirect can land on detail. Leave it without reading or
+ // refreshing results; the normal contest list has no Language column.
+ current=page(account+submission(101,'Judging'),'https://qoj.ac/submission/101',shared);
+ current.context.readQojJudgement=()=>assert.fail('评测期间不得读取详情页');
+ current.context.location.replace=url=>navigations.push(url);
+ await vm.runInContext(script,current.context);assert.equal(navigations.at(-1),'https://qoj.ac/contest/42/submissions');
+ current=page(account+submission(101),'https://qoj.ac/contest/42/submissions',shared);
+ current.document.querySelector('thead th:last-child').remove();current.document.querySelector('tbody td:last-child').remove();
+ current.context.location.assign=url=>navigations.push(url);
+ current.context.readQojJudgement=()=>assert.fail('提交列表不读取 checker');
+ await vm.runInContext(script,current.context);
+ assert.equal(events.at(-1).phase,'judged');assert.match(events.at(-1).message,/^提交 QOJ #101：AC/);
+ assert.equal(navigations.at(-1),'https://qoj.ac/submission/101');assert.equal(store.has('ojhelper-qoj-pending'),true);
  current=page(account+submission(101)+'<div id="details_details_accordion">'+card(25,'last-checker')+card(2,'ignore-extra',true)+'</div>','https://qoj.ac/submission/101',shared);
  const readJudgement=current.context.readQojJudgement;
  current.context.readQojJudgement=(root,options)=>{

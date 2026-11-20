@@ -100,12 +100,15 @@ function contestBoardLines(board,tint,columns){
 const submissionDateFormat=new Intl.DateTimeFormat('sv-SE',{
  timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
 });
+function formatElapsed(milliseconds){
+ const seconds=Math.floor(Math.max(0,milliseconds)/1000);
+ const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60;
+ return [hours,minutes,seconds%60].map(value=>String(value).padStart(2,'0')).join(':');
+}
 function submissionTime(entry,board){
  if(!Number.isSafeInteger(entry.submittedAt)||entry.submittedAt<=0||entry.submittedAt>8640000000000000)return '时间未知';
  if(board?.startedAt&&entry.boardId===board.id&&entry.submittedAt>=board.startedAt){
-  const seconds=Math.floor((entry.submittedAt-board.startedAt)/1000);
-  const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60;
-  return '+'+[hours,minutes,seconds%60].map(value=>String(value).padStart(2,'0')).join(':');
+  return '+'+formatElapsed(entry.submittedAt-board.startedAt);
  }
  return submissionDateFormat.format(entry.submittedAt);
 }
@@ -114,6 +117,7 @@ function showSubmissionStatus({board,history,site,contest},{output=process.stdou
  if(board){
   const solved=board.problems.filter(problem=>problem.solved).length;
   lines.push('── '+(board.section==='gym'?'Gym':site.name)+' '+board.contest+' · 过题 '+solved+'/'+board.problems.length+' ──');
+  if(Number.isSafeInteger(board.startedAt)&&board.startedAt>0)lines.push('当前用时 '+formatElapsed(Date.now()-board.startedAt));
   lines.push(...contestBoardLines(board,tint,output.isTTY?output.columns||Infinity:Infinity));
  }
  lines.push('── '+site.name+' · 最近 10 次提交 ──');

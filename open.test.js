@@ -67,14 +67,14 @@ test('单题、Dashboard 和再次单题的最近记录持久化，open s 覆盖
   const target=await saveStatement(state);assert.equal(target,path.join(directory,'statement.md'));assert.equal(await fs.readFile(target,'utf8'),first);
   await saveDefault(path.join(directory,'A.cpp'),'1B',stateFile);assert.equal(readPreferences(stateFile).lastAddition.contest,'2278');
   const inlineCode='`$$$code$$$`';
-  const originalMath=String.raw`Math $a$, $$$b$$$, and $$$1 \leq n$$$. Use ${inlineCode} literally.`;
-  const expectedMath=String.raw`Math $a$, $b$, and $1 \leq n$. Use ${inlineCode} literally.`;
+  const originalMath=String.raw`Math $a$, $$$b$$$, and $$$1 \leq n$$$$$$^{\text{*}}$. Use ${inlineCode} literally. From $x$$$$$$\gcd(x,y)$$$:`+'\n\n$$$$$$a+b=c$$$$$$';
+  const expectedMath=String.raw`Math $a$, $b$, and $1 \leq n$ $^{\text{*}}$. Use ${inlineCode} literally. From $x$ $\gcd(x,y)$:`+'\n\n$$\na+b=c\n$$';
   const sampleBlock='````text\nAll samples: 1 2 3 4 5\n$$$sample$$$\n```\n````\n';
   const problems=['A','B1'].map(index=>({index,samples,statement:'# '+index+'. Problem\n\nDescription '+index+'\n\n'+originalMath+'\n\n'+sampleBlock}));
   const batch=await handle({...request,action:'create-dashboard',url:'https://codeforces.com/contest/123',problems},options);assert.equal(batch.files.length,2);
   state=readPreferences(stateFile);assert.equal(state.lastAddition.kind,'contest');assert.equal(state.lastAddition.contest,'123');
   await saveStatement(state);const full=await fs.readFile(target,'utf8');assert.match(full,/# A\. Problem/);assert.match(full,/# B1\. Problem/);assert.equal(full.split('All samples').length-1,2);assert.doesNotMatch(full,/# D\. Test/);
-  assert.equal(full.split(expectedMath).length-1,2);
+  assert.equal(full.replace(/\n{3,}/g,'\n\n').split(expectedMath).length-1,2);
   assert.equal(full.split(sampleBlock.trimEnd()).length-1,2);
   const before=state.lastAddition;
   assert.ok((await handle({...request,action:'create-dashboard',url:'https://codeforces.com/contest/1',problems:[{index:'A',samples:[]}]},options)).error);assert.deepEqual(readPreferences(stateFile).lastAddition,before);

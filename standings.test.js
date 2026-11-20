@@ -51,3 +51,15 @@ test('open b 只新开好友榜单，遵循非正式设置，不搜索账号或�
   assert.equal(created.length,1);assert.equal(created[0].active,true);assert.equal(created[0].url,url+'?showUnofficial='+showUnofficial);assert.equal(result.rows.length,5);assert.deepEqual(scripts,['readStandingsPage']);
  }
 });
+
+test('好友榜单网络错误后复用标签页重试，30 秒仍失败则报告',async()=>{
+ let now=0;const retries=[];
+ const chrome={storage:{local:{get:async()=>({})}},tabs:{
+  create:async()=>({id:5}),get:async()=>({status:'complete'}),update:async(id,options)=>retries.push([id,options.url,now])
+ },scripting:{executeScript:async()=>{throw Error('无法注入浏览器的网络错误页');}}};
+ const context=vm.createContext({chrome,Date:{now:()=>now},setTimeout:(callback,ms)=>{now+=ms;callback();}});
+ vm.runInContext(fs.readFileSync(require.resolve('./extension/standings'),'utf8'),context);
+ await assert.rejects(context.openStandingsTab({contest:'2278',section:'contest'}),/好友榜单在 30 秒内未能正常加载/);
+ assert.deepEqual(retries,[[5,url+'?showUnofficial=true&ojhelper_retry=10000',10000],[5,url+'?showUnofficial=true&ojhelper_retry=20000',20000]]);
+ assert.equal(now,30000);
+});

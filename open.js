@@ -13,15 +13,54 @@ function lastAddition(state){
  return added;
 }
 function normalizeCfStatement(markdown){
- // Match code first to leave sample data and inline code intact.
  const fencedCode=/^ {0,3}(?<fence>`{3,}|~{3,})[^\r\n]*\r?\n[\s\S]*?^ {0,3}\k<fence>[ \t]*\r?$/.source;
  const inlineCode=/(?<!`)(?<ticks>`+)(?!`)[^\r\n]*?(?<!`)\k<ticks>(?!`)/.source;
- const cfMath=/(?<![\\$])\$\$\$((?:\\[\s\S]|[^\\$])+)\$\$\$(?!\$)/.source;
- const tokens=new RegExp([fencedCode,inlineCode,cfMath].join('|'),'gm');
- return markdown.replace(tokens,(token,_fence,_ticks,formula)=>{
-  const tex=formula?.trim().replace(/\s*\r?\n\s*/g,' ');
-  return tex?'$'+tex+'$':token;
- });
+ const displayMath=/^ {0,3}\$\$[ \t]*\r?\n[\s\S]*?^ {0,3}\$\$[ \t]*\r?$/.source;
+ const protectedSections=new RegExp([fencedCode,inlineCode,displayMath].join('|'),'gm');
+ const parts=[];
+ let start=0;
+ for(const match of markdown.matchAll(protectedSections)){
+  parts.push(normalizeCfMath(markdown.slice(start,match.index)),match[0]);
+  start=match.index+match[0].length;
+ }
+ parts.push(normalizeCfMath(markdown.slice(start)));
+ return parts.join('');
+}
+function normalizeCfMath(text){
+ // Skip escaped characters while finding runs of dollar signs. A run of six
+ // can be a display delimiter or the join between two inline formulas.
+ const delimiters=[...text.matchAll(/\\[\s\S]|\$+/g)].filter(match=>match[0][0]==='$')
+  .map(match=>({start:match.index,end:match.index+match[0].length}));
+ const words=/[\p{L}\p{N}]/u;
+ let output='',position=0;
+ for(let i=0;i+1<delimiters.length;i++){
+  const opening=delimiters[i],closing=delimiters[i+1];
+  const width=opening.end-opening.start,endWidth=closing.end-closing.start;
+  const body=text.slice(opening.end,closing.start),tex=body.trim();
+  const display=width===2||width===6;
+  if(!tex)continue;
+  if(display){if(endWidth!==width)continue;}
+  else if((width!==1&&width!==3)||/\r?\n[ \t]*\r?\n/.test(body))continue;
+  if(width===1&&body!==tex)continue;
+  let close=endWidth;
+  if(!display){
+   if(endWidth===6)close=3;
+   else if(endWidth===4)close=width;
+   else if(endWidth===2)close=1;
+   else if(endWidth!==1&&endWidth!==3)continue;
+  }
+  output+=text.slice(position,opening.start);
+  position=closing.start+close;
+  if(display)output+='\n\n$$\n'+tex+'\n$$\n\n';
+  else{
+   if(words.test(output.at(-1)||'')||output.endsWith('$'))output+=' ';
+   output+='$'+tex.replace(/\s*\r?\n\s*/g,' ')+'$';
+   if(words.test(text[position]||''))output+=' ';
+  }
+  if(position<closing.end)closing.start=position;
+  else i++;
+ }
+ return output+text.slice(position);
 }
 async function saveStatement(state){
  const added=lastAddition(state);
@@ -76,4 +115,4 @@ async function main(args=process.argv.slice(2),{stateFile=preferencesFile,openEd
  await openEditor(target);log(terminalMessage('编辑器','已在 VS Code 中打开 standings.md。'));
 }
 if(require.main===module)main().catch(error=>{console.error(terminalMessage('错误',error.message));process.exitCode=1;});
-module.exports={lastAddition,saveStatement,openStandings,main};
+module.exports={lastAddition,saveStatement,normalizeCfStatement,openStandings,main};

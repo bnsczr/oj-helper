@@ -4,7 +4,7 @@ const contestVerdicts=[
  [/^(?:wrong answer|wa)\b|^答案错误/i,'wrong-answer'],
  [/^(?:time limit exceeded|timelimit|tle)\b|^(?:时间超限|超出时间限制)/i,'timelimit'],
  [/^(?:runtime error|run error|re)\b|^运行错误/i,'run-error'],
- [/^(?:compilation error|compile error|compiler error|ce)\b|^编译错误/i,'compiler-error'],
+ [/^(?:(?:compilation|compile|compiler)[\s_-]+error|ce)\b|^编译(?:错误|失败)/i,'compiler-error'],
  [/^(?:memory limit exceeded|mle)\b|^(?:内存超限|超出内存限制)/i,'memory-limit'],
  [/^(?:output limit exceeded|ole)\b|^输出超限/i,'output-limit'],
  [/^no output\b/i,'no-output'],
@@ -23,7 +23,7 @@ function contestVerdict(value,score){
 }
 const contestReportLabels={
  correct:'CORRECT','wrong-answer':'WRONG-ANSWER',timelimit:'TIME-LIMIT','run-error':'RUN-ERROR',
- 'memory-limit':'MEMORY-LIMIT','idleness-limit':'IDLENESS-LIMIT'
+ 'memory-limit':'MEMORY-LIMIT','idleness-limit':'IDLENESS-LIMIT','compiler-error':'COMPILATION-ERROR'
 };
 function contestReport(value,{qoj=false}={}){
  function label(text){
@@ -40,10 +40,14 @@ function contestReport(value,{qoj=false}={}){
   return {label:parts.map(label).join(', '),color:33};
  }
  const result=label(text);
- return {label:result,color:result==='CORRECT'?32:result==='UNKNOW-ERROR'?33:31};
+ return {label:result,color:result==='CORRECT'?32:result==='COMPILATION-ERROR'||result==='UNKNOW-ERROR'?33:31};
 }
+function isCompilationError(value){return contestVerdict(value)==='compiler-error';}
 function isPenaltyVerdict(value){
+ // A failed compilation never reaches judging, regardless of display mode.
+ if(isCompilationError(value))return false;
  return String(value??'').split(/[,，]/).some(part=>{
+  if(isCompilationError(part))return false;
   const label=contestReport(part).label;
   return (label!=='CORRECT'&&label!=='UNKNOW-ERROR')||
    ['output-limit','no-output','presentation-error','security-violation','rejected','challenged'].includes(contestVerdict(part));
@@ -105,4 +109,13 @@ function readChecker(root,summary){
  const last=expected?records.find(r=>r.number===Number(expected[1])):records.at(-1);
  return last?.comment||null;
 }
-if(typeof module!=='undefined')module.exports={isFinalVerdict,matchesSubmission,languageSignature,readVerdict,readChecker,contestVerdict,contestReport,isPenaltyVerdict};
+function verdictRefreshInterval(postedAt,now,[early,active,late]=[3000,5000,10000]){
+ const elapsed=now-(postedAt??now);
+ if(elapsed<30000)return early;
+ if(elapsed<120000)return active;
+ return late;
+}
+function verdictRefreshUrl(url,now){
+ return url+(url.includes('?')?'&':'?')+'ojhelper_refresh='+now;
+}
+if(typeof module!=='undefined')module.exports={isFinalVerdict,matchesSubmission,languageSignature,readVerdict,readChecker,contestVerdict,contestReport,isCompilationError,isPenaltyVerdict,verdictRefreshInterval,verdictRefreshUrl};
