@@ -25,8 +25,9 @@ function waitForAdd(request,duration=30000){
   const targets=event.composedPath?.()||[event.target];
   if(targets.some(target=>target?.isContentEditable||target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], .CodeMirror, .ace_editor, .monaco-editor')))return;
   const isQoj=location.href.startsWith('https://qoj.ac/');
-  const dashboard=isQoj?qojDashboard(location.href):dashboardFromUrl(location.href);
-  if(!dashboard)try{if(isQoj)qojTarget(location.href);else problemFromUrl(location.href);}catch{return;}
+  const isNowcoder=location.origin==='https://ac.nowcoder.com';
+  const dashboard=isNowcoder?nowcoderDashboard(location.href):isQoj?qojDashboard(location.href):dashboardFromUrl(location.href);
+  if(!dashboard)try{if(isNowcoder)nowcoderTarget(location.href);else if(isQoj)qojTarget(location.href);else problemFromUrl(location.href);}catch{return;}
   // An old isolated world can outlive an extension reload. It must release
   // the key before stopImmediatePropagation so the fresh listener can run.
   try{if(!ojBrowser?.runtime?.id){window.removeEventListener('keydown',onKey,true);return;}}
@@ -35,6 +36,10 @@ function waitForAdd(request,duration=30000){
   const startedAt=dashboard?pressedAt:undefined;
   show('正在添加…');
   try{
+   if(isNowcoder){
+    const data=await waitForAdd(ojBrowser.runtime.sendMessage({action:'nowcoder-add',...(dashboard?{startedAt}:{})}),900000);
+    if(!data||data.error)throw Error(data?.error||'牛客添加失败。');show(nowcoderAdditionSummary(data));return;
+   }
    if(isQoj){
     show(dashboard?'正在添加 QOJ 比赛全部题目、PDF 和样例…':'正在添加 QOJ 题面、PDF 和样例…');
     const data=await waitForAdd(ojBrowser.runtime.sendMessage(dashboard?{action:'qoj-add',startedAt}:{action:'qoj-add'}),dashboard?900000:120000);

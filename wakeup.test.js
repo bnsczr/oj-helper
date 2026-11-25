@@ -2,7 +2,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),sync=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),net=require('node:net'),vm=require('node:vm');
 const {spawn}=require('node:child_process'),{once}=require('node:events');
 const {wakeAddress,createWakeListener,notifyBrowser,notifyUntilReceived}=require('./wakeup');
-const {createBridge}=require('./bridge');
+const {createBridge,DEFAULT_BRIDGE_PORT}=require('./bridge');
+const {startSubmission}=require('./submission-runner');
 const {encode}=require('./native-host');
 
 test('本机即时通知验证配对信息，连接缺失或无响应时限时回退',async()=>{
@@ -95,7 +96,7 @@ test('本机连接短暂未就绪时，重试到扩展确认仍在 3 秒内',asy
  const browser=vm.createContext({chrome,AbortSignal,URL,setTimeout:()=>0,clearTimeout:()=>{},fetch:(url,options)=>{
   if(!ready)return Promise.resolve({ok:false});
   browserRequests.push(url);
-  return fetch(url.replace(':27121',':'+bridge.address().port),options);
+  return fetch(url.replace(':27123',':'+bridge.address().port),options);
  }});
  vm.runInContext(sync.readFileSync(require.resolve('./extension/worker'),'utf8'),browser);
  // The initial poll represents an already running extension with no job yet.
@@ -210,7 +211,7 @@ test('真实本机 HTTP 桥接在缺少即时通知时仍能三秒内领取',asy
   runtime:{onStartup:{addListener:()=>{}},onInstalled:{addListener:()=>{}},onMessage:{addListener:()=>{}}},tabs:{create:async options=>tabs.push(options)}};
  const context=vm.createContext({chrome,URL,AbortSignal,
   setTimeout:(fn,ms)=>{const timer=setTimeout(()=>{timers.delete(timer);fn();},ms);timers.add(timer);return timer;},clearTimeout:timer=>{clearTimeout(timer);timers.delete(timer);},
-  fetch:(url,options)=>ready?fetch(url.replace(':27121',':'+server.address().port),options):Promise.resolve({ok:false})
+  fetch:(url,options)=>ready?fetch(url.replace(':27123',':'+server.address().port),options):Promise.resolve({ok:false})
  });
  let timeout;
  try{

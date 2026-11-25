@@ -2,16 +2,30 @@
   "name": "oj-helper",
   "displayName": "oj-helper",
   "description": "通过右上角 + 新建 Codeforces 题目文件。",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "publisher": "oj-helper-local",
-  "engines": {"vscode": "^1.85.0"},
-  "categories": ["Other"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
   "main": "./extension.js",
-  "activationEvents": ["onView:codeforcesHelper.files"],
+  "activationEvents": [
+    "onView:codeforcesHelper.files"
+  ],
   "contributes": {
     "commands": [
-      {"command": "codeforcesHelper.newProblem", "title": "oj-helper: 新建题目文件", "icon": "$(add)"},
-      {"command": "codeforcesHelper.settings", "title": "oj-helper: 设置保存目录", "icon": "$(gear)"}
+      {
+        "command": "codeforcesHelper.newProblem",
+        "title": "oj-helper: 新建题目文件",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codeforcesHelper.settings",
+        "title": "oj-helper: 设置保存目录",
+        "icon": "$(gear)"
+      }
     ],
     "configuration": {
       "title": "oj-helper",
@@ -23,13 +37,38 @@
         }
       }
     },
-    "views": {"explorer": [{"id": "codeforcesHelper.files", "name": "oj-helper"}]},
-    "viewsWelcome": [{"view": "codeforcesHelper.files", "contents": "[新建题目文件](command:codeforcesHelper.newProblem)\n[设置保存目录](command:codeforcesHelper.settings)\n点击右上角 +，输入题号即可新建 .cpp 文件。"}],
+    "views": {
+      "explorer": [
+        {
+          "id": "codeforcesHelper.files",
+          "name": "oj-helper"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "codeforcesHelper.files",
+        "contents": "[新建题目文件](command:codeforcesHelper.newProblem)\n[设置保存目录](command:codeforcesHelper.settings)\n点击右上角 +，输入题号即可新建 .cpp 文件。"
+      }
+    ],
     "menus": {
-      "editor/title": [{"command": "codeforcesHelper.newProblem", "group": "navigation@1"}],
+      "editor/title": [
+        {
+          "command": "codeforcesHelper.newProblem",
+          "group": "navigation@1"
+        }
+      ],
       "view/title": [
-        {"command": "codeforcesHelper.newProblem", "when": "view == codeforcesHelper.files", "group": "navigation@1"},
-        {"command": "codeforcesHelper.settings", "when": "view == codeforcesHelper.files", "group": "navigation@2"}
+        {
+          "command": "codeforcesHelper.newProblem",
+          "when": "view == codeforcesHelper.files",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeforcesHelper.settings",
+          "when": "view == codeforcesHelper.files",
+          "group": "navigation@2"
+        }
       ]
     }
   }

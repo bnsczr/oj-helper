@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {readPreferences,preferencesFile,requireAvailableOj,profileFor,ojModeFor,updateOjPreferences}=require('./preferences');
-const {createBridge}=require('./bridge');
+const {createBridge,DEFAULT_BRIDGE_PORT}=require('./bridge');
 const {notifyBrowser}=require('./wakeup');
 const {openInVSCode}=require('./editor');
 const {saveStandings}=require('./standings-report');
@@ -71,7 +71,7 @@ async function saveStatement(state){
  await fs.writeFile(target,markdown,'utf8');
  return target;
 }
-async function openStandings(state,{secret,timeout=180000,log=console.log,port=27121,onListening=()=>{}}={}){
+async function openStandings(state,{secret,timeout=180000,log=console.log,port=DEFAULT_BRIDGE_PORT,onListening=()=>{}}={}){
  const added=lastAddition(state),token=crypto.randomBytes(24).toString('hex');
  if(!secret)throw Error('尚未配对，请先运行 submit --pair。');
  return new Promise((resolve,reject)=>{
@@ -82,10 +82,10 @@ async function openStandings(state,{secret,timeout=180000,log=console.log,port=2
   }});
   server.once('error',error=>finish(Error(error.code==='EADDRINUSE'?'已有浏览器任务正在运行，请等待完成后重试。':error.message)));
   server.listen(port,'127.0.0.1',()=>{
-   log('正在通知浏览器扩展在新标签页打开 '+(ojModeFor(state).id==='qoj'?'QOJ External Standings':'Friends standings')+' 并读取完整榜单…');
+   log('正在通知浏览器扩展在新标签页打开 '+(ojModeFor(state).id==='nowcoder'?'牛客比赛榜单':ojModeFor(state).id==='qoj'?'QOJ External Standings':'Friends standings')+' 并读取榜单…');
    onListening(server.address().port);
    timer=setTimeout(()=>{finish(Error('读取榜单超时，请确认浏览器已启动、扩展已更新并配对，并检查榜单页登录或验证。'));server.closeAllConnections();},timeout);
-   if(port===27121)notifyBrowser(secret).catch(()=>{});
+   if(port===DEFAULT_BRIDGE_PORT)notifyBrowser(secret).catch(()=>{});
   });
  });
 }

@@ -69,6 +69,24 @@ test('QOJ checker 页无内容时限时结束，不刷新详情也不丢失列�
  assert.equal(p.navigations.length,1);
 });
 
+test('QOJ 普通模式的非 AC/WA 结论直接结束，不进入 checker 详情页',async()=>{
+ for(const verdict of ['CE','TL','TLE','RE','MLE','ILE','OLE','PE','JF','AC，TL']){
+  const p=tracker({verdictMode:'normal'});await p.run(listRow(101,verdict));
+  assert.equal(p.events.at(-1).ok,true,verdict);assert.equal(p.events.at(-1).final,true);
+  assert.equal(p.events.at(-1).rawVerdict,verdict);assert.ok(p.events.at(-1).message.includes(verdict));
+  assert.equal(p.navigations.length,0);assert.equal(p.requests.length,0);assert.equal(p.now(),1000);
+  assert.ok(!p.events.some(event=>event.phase==='judged'));
+  assert.doesNotMatch(p.events.map(event=>event.message).join('\n'),/checker/i);
+ }
+});
+
+test('QOJ 恢复旧的非 AC/WA checker 等待时，保留判定并立即结束',async()=>{
+ const p=tracker({id:101,verdictMode:'normal',resultSummary:'提交 QOJ #101：TL | 12ms | 4096kb'});
+ await p.run('','https://qoj.ac/submission/101');
+ assert.equal(p.events.at(-1).ok,true);assert.equal(p.events.at(-1).message,'提交 QOJ #101：TL | 12ms | 4096kb');
+ assert.equal(p.navigations.length,0);assert.equal(p.now(),1000);
+});
+
 const progressResponse=(html,judged=false)=>({ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>[{html,judged}]});
 
 test('QOJ 普通模式通过官方进度入口显示测试点，完成后从列表确认结果',async()=>{

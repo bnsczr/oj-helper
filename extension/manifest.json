@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "oj-helper",
-  "version": "1.14.33",
+  "version": "2.0.1",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",
@@ -14,7 +14,8 @@
     "http://127.0.0.1/*",
     "https://codeforces.com/*",
     "https://www.codeforces.com/*",
-    "https://qoj.ac/*"
+    "https://qoj.ac/*",
+    "https://ac.nowcoder.com/*"
   ],
   "options_page": "options.html",
   "action": {
@@ -33,9 +34,13 @@
       "matches": [
         "https://codeforces.com/*",
         "https://www.codeforces.com/*",
-        "https://qoj.ac/*"
+        "https://qoj.ac/*",
+        "https://ac.nowcoder.com/*"
       ],
       "js": [
+        "nowcoder.js",
+        "nowcoder-page.js",
+        "nowcoder-worker.js",
         "qoj.js",
         "qoj-page.js",
         "qoj-worker.js",
@@ -52,13 +57,17 @@
       "matches": [
         "https://codeforces.com/*",
         "https://www.codeforces.com/*",
-        "https://qoj.ac/*"
+        "https://qoj.ac/*",
+        "https://ac.nowcoder.com/*"
       ],
       "js": [
+        "nowcoder.js",
+        "nowcoder-page.js",
         "languages.js",
         "verdict.js",
         "content.js",
-        "qoj-content.js"
+        "qoj-content.js",
+        "nowcoder-content.js"
       ]
     }
   ]

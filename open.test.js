@@ -102,7 +102,7 @@ test('open b 经真实本地桥接让浏览器扩展新开榜单标签并返回�
   const settled=result.then(()=>({ok:true}),error=>({error}));const port=await listening;
   const statistics={kind:'friends-standings',contest:'2278',section:'contest',url:'https://codeforces.com/contest/2278/standings/friends/true',handle:'TestUser',showUnofficial:true,headers:['#','Who','=','Penalty','A','Δ Final'],rows:Array.from({length:500},(_,index)=>[String(index+1),'用户 TestUser '+index,'4','321','+1\n00:19','+71'])};
   const chrome={storage:{local:{get:async()=>({bridgeSecret:'paired'})}},alarms:{create:()=>{},onAlarm:{addListener:()=>{}}},runtime:{onStartup:{addListener:()=>{}},onInstalled:{addListener:()=>{}},onMessage:{addListener:()=>{}}},tabs:{create:async options=>{created.push(options);if(fail)throw Error('无法打开');return {id:8};},get:async()=>({status:'complete'})},scripting:{executeScript:async()=>[{result:{snapshot:statistics}}]}};
-  const context={chrome,AbortSignal,setTimeout,fetch:async(url,options)=>{requests.push(url);return fetch(url.replace('127.0.0.1:27121','127.0.0.1:'+port),options);}};
+  const context={chrome,AbortSignal,setTimeout,fetch:async(url,options)=>{requests.push(url);return fetch(url.replace('127.0.0.1:27123','127.0.0.1:'+port),options);}};
   vm.runInNewContext(sync.readFileSync(require.resolve('./extension/standings'),'utf8')+'\n'+sync.readFileSync(require.resolve('./extension/worker'),'utf8'),context);
   const outcome=await settled;assert.equal(created.length,1,JSON.stringify({fail,requests,error:outcome.error?.message}));assert.equal(created[0].url,'https://codeforces.com/contest/2278/standings/friends/true?showUnofficial=true');assert.equal(created[0].active,true);
   assert.equal(requests.length,2);assert.match(requests[1],/\/result\?token=/);

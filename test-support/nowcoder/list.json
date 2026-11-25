@@ -1,0 +1,120 @@
+{
+  "msg": "OK",
+  "code": 0,
+  "data": {
+    "data": [
+      {
+        "submitPersonCount": 541,
+        "tagId": 311395,
+        "index": "A",
+        "avgAcSubmitCount": 1.23,
+        "title": "Amber Flower",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 533,
+        "submitCount": 667,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323979,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 363,
+        "tagId": 311396,
+        "index": "B",
+        "avgAcSubmitCount": 1.52,
+        "title": "Blessing Flower",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 311,
+        "submitCount": 572,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323981,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 187,
+        "tagId": 311397,
+        "index": "C",
+        "avgAcSubmitCount": 1.79,
+        "title": "Dawn Flower",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 157,
+        "submitCount": 326,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323985,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 91,
+        "tagId": 311398,
+        "index": "D",
+        "avgAcSubmitCount": 1.48,
+        "title": "Crescent Flower",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 82,
+        "submitCount": 137,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323983,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 45,
+        "tagId": 311399,
+        "index": "E",
+        "avgAcSubmitCount": 1.31,
+        "title": "Faith Flower（Easy Version）",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 42,
+        "submitCount": 59,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323989,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 14,
+        "tagId": 311400,
+        "index": "F",
+        "avgAcSubmitCount": 1.3,
+        "title": "Eternal Flower",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 10,
+        "submitCount": 36,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323987,
+        "info": {}
+      },
+      {
+        "submitPersonCount": 18,
+        "tagId": 311401,
+        "index": "G",
+        "avgAcSubmitCount": 1.73,
+        "title": "Faith Flower（Hard Version）",
+        "totalScore": 100,
+        "score": 100,
+        "acceptedCount": 11,
+        "submitCount": 27,
+        "avgScore": 0,
+        "myStatus": "未通过",
+        "problemId": 323991,
+        "info": {}
+      }
+    ],
+    "basicInfo": {
+      "contestId": 142560,
+      "pageCount": 1,
+      "problemCount": 7,
+      "pageSize": 50,
+      "pageCurrent": 0
+    }
+  }
+}

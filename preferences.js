@@ -3,10 +3,10 @@
 const fs=require('node:fs'),path=require('node:path'),{randomUUID,randomInt}=require('node:crypto');
 const {contestReport,isCompilationError,isPenaltyVerdict}=require('./extension/verdict');
 const preferencesFile=path.join(__dirname,'.submit-preferences.json');
-const ojModes={cf:{id:'cf',name:'Codeforces',available:true},qoj:{id:'qoj',name:'QOJ',available:true}};
+const ojModes={cf:{id:'cf',name:'Codeforces',available:true},qoj:{id:'qoj',name:'QOJ',available:true},nowcoder:{id:'nowcoder',name:'Nowcoder',available:true}};
 function ojModeFor(state={}){
- const id=String(state.activeOj??'cf').trim().toLowerCase(),mode=ojModes[id];
- if(!Object.hasOwn(ojModes,id))throw Error('不支持的 OJ，请使用 oj CF 或 oj qoj。');
+ const raw=String(state.activeOj??'cf').trim().toLowerCase(),id=['nc','牛客'].includes(raw)?'nowcoder':raw,mode=ojModes[id];
+ if(!Object.hasOwn(ojModes,id))throw Error('不支持的 OJ，请使用 oj CF、oj qoj 或 oj nowcoder。');
  return mode;
 }
 async function selectOj(value,file=preferencesFile){
@@ -24,8 +24,8 @@ function requireAvailableOj(state){
  if(!mode.available)throw Error('当前为 '+mode.name+' 模式，功能暂未实现。请运行 oj CF 切回 Codeforces。');
  return mode;
 }
-function profileFor(state,oj=ojModeFor(state).id){return oj==='cf'?state:(state.qoj||{});}
-function profilePatch(state,patch,oj){return oj==='cf'?patch:{qoj:{...state.qoj,...patch}};}
+function profileFor(state,oj=ojModeFor(state).id){return oj==='cf'?state:(state[oj]||{});}
+function profilePatch(state,patch,oj){return oj==='cf'?patch:{[oj]:{...state[oj],...patch}};}
 async function updateOjPreferences(patch,oj,file=preferencesFile,expectedVersion){
  return withStateLock(file,()=>{
   const state=readPreferences(file);
@@ -35,6 +35,7 @@ async function updateOjPreferences(patch,oj,file=preferencesFile,expectedVersion
 }
 function parseProblem(value,oj='cf'){
  if(oj==='qoj')return require('./extension/qoj').qojTarget(value);
+ if(oj==='nowcoder')return require('./extension/nowcoder').nowcoderTarget(value);
  const input=String(value).trim();
  const m=/^([1-9]\d*)([a-z]\d*)$/i.exec(input);
  if(m)return {contest:m[1],problem:m[2].toUpperCase()};
@@ -127,7 +128,7 @@ function submissionStatusContext(state,spec){
  return {
   oj:spec.oj,version:state.submissionHistoryVersion||0,
   boardId:profileFor(state,spec.oj).contestBoard?.id,
-  target:spec.oj==='qoj'?(spec.contest?spec.url:spec.problem):cfProblemKey(spec)
+  target:spec.oj==='nowcoder'?spec.url:spec.oj==='qoj'?(spec.contest?spec.url:spec.problem):cfProblemKey(spec)
  };
 }
 function recordContestAttempt(board,target,id,result){
@@ -185,10 +186,10 @@ function refreshContestPenalties(board,history){
 }
 async function recoverContestSubmissions({oj,importId,session},file=preferencesFile){
  const {startedAt,endsAt,participant,submissions}=session||{};
- if(oj!=='cf'||!importId||!Number.isSafeInteger(startedAt)||startedAt<=0||startedAt>Date.now()||
+ if(!['cf','nowcoder'].includes(oj)||!importId||!Number.isSafeInteger(startedAt)||startedAt<=0||startedAt>Date.now()||
     !Number.isSafeInteger(endsAt)||endsAt<=startedAt||typeof participant!=='string'||!participant||!Array.isArray(submissions))throw Error('赛时记录缺少有效场次信息。');
  return withStateLock(file,()=>{
-  const state=readPreferences(file),board=state.contestBoard,added=state.lastAddition;
+  const state=readPreferences(file),profile=profileFor(state,oj),board=profile.contestBoard,added=profile.lastAddition;
   if(added?.importId!==importId||added.kind!=='contest'||!board||board.contest!==added.contest||board.section!==added.section)throw Error('导入已更新，未应用旧的赛时记录。');
   const active=ojModeFor(state).id===oj,previous=board.session;
   const sameSession=!previous||previous.participant===participant&&
@@ -207,14 +208,14 @@ async function recoverContestSubmissions({oj,importId,session},file=preferencesF
    const {submittedAt,state:runState,verdict,time,memory,score}=run;
    const local=entries.get(id);
    if(local?.state==='final'&&runState==='pending'&&!/^pretests? passed\b/i.test(local.rawVerdict??local.verdict))continue;
-   const problem=(board.section==='gym'?'Gym ':'')+board.contest+run.index;
+   const problem=(oj==='nowcoder'?'Nowcoder ':board.section==='gym'?'Gym ':'')+board.contest+run.index;
    entries.set(id,{id,target,boardId:board.id,submittedAt,problem,file:local?.file,state:runState,verdict,time,memory,score,
     solved:runState==='final'&&contestReport(verdict).label==='CORRECT',
     ...(runState==='pending'?{deadline:local?.deadline??endsAt+600000,monitorPid:local?.monitorPid}:{})});
   }
   board.submissions=[...entries.values()];
   replayContestSubmissions(board);
-  const patch={contestBoard:board,lastAddition:{...added,startedAt}};
+  const patch=profilePatch(state,{contestBoard:board,lastAddition:{...added,startedAt}},oj);
   if(active)patch.submissionHistory=contestRecent(board);
   updatePreferences(patch,file);
   return {restored:board.submissions.length};
@@ -231,7 +232,7 @@ function restoreContestBoard(state,site){
   const index=site==='cf'?parsed.problem:path.parse(file).name.toUpperCase();
   if(!/^[A-Z]+\d*$/.test(index))continue;
   problems.set(index,{index,target});
-  const label=site==='qoj'?'QOJ #'+parsed.problem+' / 比赛 '+parsed.contest:(parsed.section==='gym'?'Gym ':'')+parsed.contest+parsed.problem;
+  const label=site==='qoj'?'QOJ #'+parsed.problem+' / 比赛 '+parsed.contest:(site==='nowcoder'?'Nowcoder ':parsed.section==='gym'?'Gym ':'')+parsed.contest+parsed.problem;
   labels.set(label,target);
  }
  if(!problems.size)return null;
@@ -250,7 +251,7 @@ async function recordSubmission(context,id,result,file=preferencesFile){
   const active=(state.submissionHistoryVersion||0)===context.version&&ojModeFor(state).id===context.oj;
   const currentBoard=context.boardId&&board?.id===context.boardId;
   const entry=result&&{...result,boardId:context.boardId};
-  if(entry&&context.oj==='cf')entry.target=context.target;
+  if(entry)entry.target=context.target;
   if(entry&&currentBoard&&board.session){
    if(!board.problems.some(problem=>problem.target===context.target)||!inContestSession(board,entry))delete entry.boardId;
    else if(/^pretests? passed\b/i.test(entry.rawVerdict??entry.verdict)){
@@ -319,7 +320,7 @@ function languageType(file){
 }
 function languageFor(file,state,oj=ojModeFor(state).id){
  const type=languageType(file);
- return profileFor(state,oj).languages?.[type]||(oj==='qoj'?{cpp:'C++23',c:'C11',python:'Python 3',java:'Java',rust:'Rust'}:{cpp:'GNU G++23',c:'C',python:'Python',java:'Java',rust:'Rust'})[type];
+ return profileFor(state,oj).languages?.[type]||(oj==='nowcoder'?{cpp:'C++(g++ 13)',c:'C',python:'Python 3',java:'Java',rust:'Rust'}:oj==='qoj'?{cpp:'C++23',c:'C11',python:'Python 3',java:'Java',rust:'Rust'}:{cpp:'GNU G++23',c:'C',python:'Python',java:'Java',rust:'Rust'})[type];
 }
 function fileKey(file){const absolute=path.resolve(file);return process.platform==='win32'?absolute.toLowerCase():absolute;}
 function defaultFor(file,state,oj=ojModeFor(state).id){const profile=profileFor(state,oj);return profile.fileProblems?.[fileKey(file)]||profile.defaultProblem;}

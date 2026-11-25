@@ -9,6 +9,7 @@ function clean(text){
 function problemLabel(spec){
  if(!spec.problem)return '没有默认题号，请点击 c 修改默认题号';
  if(spec.oj==='qoj')return 'QOJ #'+spec.problem+(spec.contest?' / 比赛 '+spec.contest:'');
+ if(spec.oj==='nowcoder')return 'Nowcoder '+spec.contest+spec.problem;
  if(spec.section==='gym')return 'Gym '+spec.contest+spec.problem;
  return spec.contest+spec.problem;
 }
@@ -117,7 +118,6 @@ function showSubmissionStatus({board,history,site,contest},{output=process.stdou
  if(board){
   const solved=board.problems.filter(problem=>problem.solved).length;
   lines.push('── '+(board.section==='gym'?'Gym':site.name)+' '+board.contest+' · 过题 '+solved+'/'+board.problems.length+' ──');
-  if(Number.isSafeInteger(board.startedAt)&&board.startedAt>0)lines.push('当前用时 '+formatElapsed(Date.now()-board.startedAt));
   lines.push(...contestBoardLines(board,tint,output.isTTY?output.columns||Infinity:Infinity));
  }
  lines.push('── '+site.name+' · 最近 10 次提交 ──');
@@ -145,6 +145,7 @@ function showSubmissionStatus({board,history,site,contest},{output=process.stdou
   lines.push(rowText(headers));
   for(const {fields,color} of rows)lines.push(rowText(fields,color));
  }
+ if(Number.isSafeInteger(board?.startedAt)&&board.startedAt>0)lines.push('当前用时 '+formatElapsed(Date.now()-board.startedAt));
  output.write(lines.join('\n')+'\n');
 }
 
@@ -153,7 +154,7 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
  const interactive=!!output.isTTY&&env.TERM!=='dumb';
  const tint=terminalTint(output,env);
  const contest=spec.verdictMode==='contest';
- let id,language=spec.language,live=false,previous,animation,reportedId;
+ let id,language=spec.language,live=false,previous,animation,reportedId,stage=-1,finished=false;
 
  function clear(){
   if(live)output.write('\r\x1b[2K');
@@ -169,32 +170,39 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
   previous=undefined;
   stream.write(message+'\n');
  }
- function status(message){
-  if(message==='pending'&&!id)message='等待提交确认';
-  const line=text=>terminalMessage('评测',id?'#'+id+'  '+text:text);
-  const plain=line(message);
-  if(plain===previous)return;
-  previous=plain;
+ function status(message,nextStage){
+  message=clean(message);
+  if(nextStage===undefined){
+   if(message==='Connecting'||message==='等待浏览器领取'){message='Connecting';nextStage=0;}
+   else if(/^pending$/i.test(message)){message='Pending';nextStage=2;}
+   else if(message==='正在读取 checker')nextStage=3;
+   else {message='Submitting';nextStage=1;}
+  }
+  // Clicking Submit is not proof that the website accepted the submission.
+  if(nextStage===2&&!id){message='Submitting';nextStage=1;}
+  else if(nextStage===2&&contest)message='Pending';
+  if(finished||nextStage<stage)return;
+  stage=nextStage;
+  if(message===previous)return;
+  previous=message;
   stopAnimation();
-  const fits=value=>interactive&&!value.includes('\n')&&lineWidth(value)<output.columns;
-  const paint=value=>{
-   clear();
-   live=fits(value);
-   output.write(tint(value,36)+(live?'':'\n'));
-  };
-  if(contest&&message==='pending'&&fits(line(pendingFrames[0]+' pending'))){
-   paint(line(pendingFrames[0]+' pending'));
+  clear();
+  const tail=lineWidth(' '+message);
+  const fits=()=>interactive&&!message.includes('\n')&&tail+1<(output.columns||80);
+  live=fits();
+  output.write(tint(live?pendingFrames[0]+' '+message:message,36)+(live?'':'\n'));
+  if(live){
    let frame=1;
-   const tail=' pending'.length;
    animation=setInterval(()=>{
-    if(!fits(line(pendingFrames[0]+' pending'))){stopAnimation();return;}
-    // Overwrite the spinner cell only, then restore the cursor after " pending".
+    if(!fits()){stopAnimation();return;}
+    // Rotate only the leading cell, keeping the activity text still.
     output.write('\x1b['+(tail+1)+'D'+tint(pendingFrames[frame++%pendingFrames.length],36)+'\x1b['+tail+'C');
    },120);
    animation.unref();
-  }else paint(plain);
+  }
  }
- function failure(message){print(terminalMessage('错误',message),error);}
+ function close(){stopAnimation();clear();previous=undefined;}
+ function failure(message){finished=true;print(terminalMessage('错误',message),error);}
 
  function showResult(result){
   const report=contest?contestReport(result.verdict,{qoj:spec.oj==='qoj'}):null;
@@ -227,10 +235,11 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
    return;
   }
   if(final){
+   finished=true;
    const result=ok&&readResult(value);
    if(result&&result.id===reportedId){
     if(result.checkerLabel)print(terminalMessage(result.checkerLabel,result.checker));
-    else clear();
+    else close();
    }
    else if(result)showResult(result);
    else if(ok)print(terminalMessage('结果',contest?tint('UNKNOW-ERROR',33):value));
@@ -238,17 +247,21 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
    return;
   }
   const number=readSubmissionId(value)||(/^[1-9]\d*$/.test(String(submissionId))?String(submissionId):undefined);
-  if(number){id=number;status('pending');return;}
+  if(number){
+   id=number;
+   if(stage<2)status('Pending');
+   if(readSubmissionId(value))return;
+  }
   const compiler=/^使用(?: QOJ )?编译器[：:]\s*(.+?)。正在提交。$/.exec(value);
-  if(compiler){language=compiler[1];status('正在提交');return;}
+  if(compiler){language=compiler[1];status('Submitting');return;}
   const verdict=/^(?:QOJ )?评测[：:]\s*(.*)$/.exec(value);
-  if(verdict||value==='pending'){status(contest?'pending':verdict?.[1]||'pending');return;}
-  if(value.startsWith('已点击提交')){status('pending');return;}
+  if(verdict||/^pending$/i.test(value)){status(verdict?.[1]||'Pending',2);return;}
+  if(phase==='submitting'||value.startsWith('已点击提交')){status('Submitting');return;}
   if(value.startsWith('评测已结束，正在通过')){if(!contest)status('正在读取 checker');return;}
-  if(/^(?:通过正常网页记录提交前的编号|正在读取 QOJ 当前登录账号|已通过 QOJ 正常提交记录页)/.test(value)){status('准备提交');return;}
+  if(/^(?:通过正常网页记录提交前的编号|正在读取 QOJ 当前登录账号|已通过 QOJ 正常提交记录页)/.test(value)){status('Submitting');return;}
   print(terminalMessage('提示',value));
  }
- return {event,status,failure,notice:message=>print(terminalMessage('提示',message))};
+ return {event,status,failure,close,notice:message=>print(terminalMessage('提示',message))};
 }
 
 module.exports={createSubmissionView,problemLabel,terminalMessage,showSubmissionStatus,readResult,readSubmissionId};

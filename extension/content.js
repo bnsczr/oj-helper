@@ -57,6 +57,8 @@ async function monitor(pending){
   await finish(pending.resultSummary+' | 最后测试点 checker：'+(comment||'无法得知结果（弹窗未提供对应测试点的 checker 信息）'),true);
  }
  if(pending.resultSummary&&!contestMode){
+  const verdict=pending.resultVerdict??pending.resultSummary.replace(/^提交 \d+[：:]\s*/,'').split(' | ')[0];
+  if(!shouldReadChecker(verdict)){await finish(pending.resultSummary,true,verdict);return;}
   await pageReady();
   await say(pending.resultSummary,{phase:'judged',submittedAt});
   await finishChecker();return;
@@ -99,7 +101,9 @@ async function monitor(pending){
    if(judged){
     const time=row.querySelector('.time-consumed-cell')?.textContent.trim()||'';const memory=row.querySelector('.memory-consumed-cell')?.textContent.trim()||'';
     if(contestMode){await finish(`提交 ${pending.id}：${contestReport(verdict).label}`,true,verdict,{time,memory});return;}
-    pending.resultSummary=`提交 ${pending.id}：${verdict}${time?' | '+time:''}${memory?' | '+memory:''}`;
+    const summary=`提交 ${pending.id}：${verdict}${time?' | '+time:''}${memory?' | '+memory:''}`;
+    if(!shouldReadChecker(verdict)){await finish(summary,true,verdict,{time,memory});return;}
+    pending.resultSummary=summary;pending.resultVerdict=verdict;
     save('cfhelper-pending',pending);
     await say(pending.resultSummary,{phase:'judged',submittedAt});
     // Use Codeforces' own in-page popup handler, once. Never follow a plain

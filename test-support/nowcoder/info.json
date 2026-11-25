@@ -1,0 +1,10 @@
+{
+  "msg": "OK",
+  "code": 0,
+  "data": {
+    "startTime": 1793962800000,
+    "endTime": 1793971800000,
+    "contestId": 142560,
+    "sourceId": 0
+  }
+}

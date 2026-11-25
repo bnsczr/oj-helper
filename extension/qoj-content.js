@@ -43,6 +43,8 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
   }catch{return null;}
  }
  async function finishChecker(job){
+  const verdict=job.resultVerdict??job.resultSummary.replace(/^提交 QOJ #\d+[：:]\s*/,'').split(' | ')[0];
+  if(!shouldReadChecker(verdict)){await finish(job.resultSummary,true,verdict,job.resultMeasurements);return;}
   let detail,reason='当前权限或页面未提供普通 Test 的 checker';
   // The verdict was already reported from the list. Visit the detail page once
   // for checker only; never refresh it or wait for judgement there.
@@ -53,7 +55,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
    const {record}=readQojJudgement(document,{includeChecker:false});
    if(record){
     if(!sameTarget(record,job)||record.language&&compact(record.language)!==compact(job.selectedLanguage)){reason='提交详情与本次任务不匹配';break;}
-    if(qojFinalVerdict(record)){detail=readQojJudgement(document);break;}
+    if(qojFinalVerdict(record)){if(shouldReadChecker(record.verdict))detail=readQojJudgement(document);break;}
    }
    await sleep(500);
   }
@@ -111,6 +113,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
       const score=record.score==null?'':String(Number(record.score))+(record.fullScore?' / '+Number(record.fullScore):'');
       if(contestMode){await finish('提交 QOJ #'+record.id+'：'+contestReport(verdict,{qoj:true}).label,true,verdict,{time,memory,score});return;}
       const summary='提交 QOJ #'+record.id+'：'+verdict+(score!==''?' | 分数：'+score:'')+(time?' | '+time:'')+(memory?' | '+memory:'');
+      if(!shouldReadChecker(verdict)){await finish(summary,true,verdict,{time,memory,score});return;}
       job.resultSummary=summary;job.resultVerdict=verdict;job.resultMeasurements={time,memory,score};
       job.checkerDeadline=Math.min(job.deadline,Date.now()+20000);save('ojhelper-qoj-pending',job);
       await say(summary,{phase:'judged',submittedAt});

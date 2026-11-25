@@ -1,5 +1,6 @@
 var ojBrowser=globalThis.browser??globalThis.chrome;
-if(typeof importScripts==='function')importScripts('qoj.js','qoj-page.js','qoj-worker.js','problem.js','dashboard.js','standings.js');
+if(typeof importScripts==='function')importScripts('qoj.js','qoj-page.js','qoj-worker.js','nowcoder.js','nowcoder-page.js','nowcoder-worker.js','problem.js','dashboard.js','standings.js');
+const taskBridgePort=27123,taskBridgeBase='http://127.0.0.1:'+taskBridgePort;
 const openedSubmissions=new Map();
 const trackingKey=key=>'submission-route:'+key;
 const cfPageWatches=new Map();
@@ -11,8 +12,9 @@ function forgetCfPage(key){
   stopCfPageRetry(watch);cfPageWatches.delete(key);
 }
 function watchCfPage(watch,path){
-  const url=new URL(path,'https://codeforces.com');
-  if(url.origin!=='https://codeforces.com'||!/^\/(?:problemset\/(?:status|submit)|(?:contest|gym)\/[1-9]\d*\/(?:my|status|submit))\/?$/.test(url.pathname))return;
+  const nowcoder=watch.oj==='nowcoder',origin=nowcoder?'https://ac.nowcoder.com':'https://codeforces.com';
+  const url=new URL(path,origin);
+  if(url.origin!==origin||!(nowcoder?/^\/acm\/contest\/[1-9]\d*\/[A-Z]+\d*\/?$/i:/^\/(?:problemset\/(?:status|submit)|(?:contest|gym)\/[1-9]\d*\/(?:my|status|submit))\/?$/).test(url.pathname))return;
   url.hash='';
   if(watch.load?.url===url.href)return;
   stopCfPageRetry(watch);
@@ -22,7 +24,7 @@ function watchCfPage(watch,path){
     if(Number.isInteger(watch.tabId)){
       // Use a fresh GET. Replaying a navigation which followed Submit could
       // otherwise resend the previous form POST.
-      const next=new URL(load.url);next.searchParams.set('ojhelper_retry',String(Date.now()));next.hash='cfhelper='+watch.key;
+      const next=new URL(load.url);next.searchParams.set('ojhelper_retry',String(Date.now()));next.hash=(nowcoder?'ojhelper=':'cfhelper=')+watch.key;
       void ojBrowser.tabs.update(watch.tabId,{url:next.href}).catch(()=>{});
     }
     if(++load.attempt<2)watch.retry=setTimeout(retry,10000);
@@ -33,7 +35,7 @@ function watchCfPage(watch,path){
     const entry=openedSubmissions.get(watch.key);if(entry)entry.failed=true;
     forgetCfPage(watch.key);
     const page=url.pathname.endsWith('/submit')?'提交表单':'个人提交记录';
-    const message=`Codeforces ${page}在 30 秒内未能正常加载（已尝试刷新）。请检查网络或网站状态。`+(watch.posting?'提交可能已发出，请先核对网站记录，避免重复提交。':'本次未继续提交。');
+    const message=`${nowcoder?'牛客题目与提交页面':'Codeforces '+page}在 30 秒内未能正常加载（已尝试刷新）。请检查网络或网站状态。`+(watch.posting?'提交可能已发出，请先核对网站记录，避免重复提交。':'本次未继续提交。');
     void fetch(`${watch.base}/result?token=${watch.token}`,{method:'POST',body:JSON.stringify({message,final:true,ok:false}),signal:AbortSignal.timeout(3000)})
       .then(()=>ojBrowser.storage.session?.remove(trackingKey(watch.key))).catch(()=>{});
   },30000);
@@ -43,7 +45,7 @@ ojBrowser.tabs?.onRemoved?.addListener(id=>{
 });
 async function openSubmissionTask(task,url){
   const token=task.key.split(':')[1];
-  const port=task.trackingPort??27121;
+  const port=task.trackingPort??taskBridgePort;
   if(!Number.isInteger(port)||port<1024||port>65535)return;
   const now=Date.now();
   for(const [key,entry] of openedSubmissions)if(entry.expires<=now)openedSubmissions.delete(key);
@@ -60,7 +62,7 @@ async function openSubmissionTask(task,url){
     await fetch(`${base}/claim?token=${token}`,{method:'POST',signal:AbortSignal.timeout(700)}).catch(()=>{});
     let watch;
     if(task.oj!=='qoj'){
-      watch={key:task.key,token,base,initial:url};cfPageWatches.set(task.key,watch);watchCfPage(watch,url);
+      watch={key:task.key,token,base,initial:url,oj:task.oj};cfPageWatches.set(task.key,watch);watchCfPage(watch,url);
     }
     try{const tab=await ojBrowser.tabs.create({active:false,url});if(watch)watch.tabId??=tab?.id;}
     catch(error){
@@ -80,9 +82,9 @@ async function readPendingTask(){
   pendingRead=true;
   try{
     const {bridgeSecret}=await ojBrowser.storage.local.get('bridgeSecret');if(!bridgeSecret)return;
-    const headers={Authorization:`Bearer ${bridgeSecret}`,'X-Oj-Helper-Platforms':'cf,qoj','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Gym':'1','X-Oj-Helper-Receipt':'1'};
+    const headers={Authorization:`Bearer ${bridgeSecret}`,'X-Oj-Helper-Platforms':'cf,qoj,nowcoder','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Gym':'1','X-Oj-Helper-Receipt':'1'};
     if(ojBrowser.storage.session)headers['X-Oj-Helper-Tracking-Port']='1';
-    const r=await fetch('http://127.0.0.1:27121/pending',{headers,cache:'no-store',signal:AbortSignal.timeout(900)});if(!r.ok)return;
+    const r=await fetch(taskBridgeBase+'/pending',{headers,cache:'no-store',signal:AbortSignal.timeout(900)});if(!r.ok)return;
     return await r.json();
   }finally{
     pendingRead=false;
@@ -94,10 +96,20 @@ async function readPendingTask(){
 async function poll(){
   try{
     const task=await readPendingTask();if(!task||!/^27121:[a-f0-9]{48}$/.test(task.key))return;
+    if(task.oj==='nowcoder'){
+      if(!/^[1-9]\d*$/.test(task.contest))return;
+      if(task.action==='open-standings'){
+        let result;try{result={message:'已读取牛客比赛榜单。',standings:await openNowcoderStandingsTab(task),final:true,ok:true};}
+        catch(error){result={message:error.message,final:true,ok:false};}
+        await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(4000)});return;
+      }
+      if(task.action||!/^[A-Z]+\d*$/.test(task.problem))return;
+      await openSubmissionTask(task,nowcoderTarget(task.contest+task.problem).url+'#ojhelper='+task.key);return;
+    }
     if(task.oj==='qoj'&&task.action==='qoj-inspect'){
       const pages=[];const tabs=await ojBrowser.tabs.query({url:'https://qoj.ac/*'});
-      for(const tab of tabs){try{await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'正在读取页面结构：'+tab.url})});const result=await qojScript({target:{tabId:tab.id},func:inspectQojPage});if(result[0]?.result)pages.push(result[0].result);}catch(error){pages.push({url:tab.url,error:error.message});}}
-      await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'已读取 QOJ 页面结构',pages,final:true,ok:pages.length>0}),signal:AbortSignal.timeout(4000)});return;
+      for(const tab of tabs){try{await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'正在读取页面结构：'+tab.url})});const result=await qojScript({target:{tabId:tab.id},func:inspectQojPage});if(result[0]?.result)pages.push(result[0].result);}catch(error){pages.push({url:tab.url,error:error.message});}}
+      await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'已读取 QOJ 页面结构',pages,final:true,ok:pages.length>0}),signal:AbortSignal.timeout(4000)});return;
     }
     if(task.oj==='qoj'&&task.action==='qoj-audit'){
       const pages=[],tabs=await ojBrowser.tabs.query({url:'https://qoj.ac/*'});let downloaded=false,reader;
@@ -106,7 +118,7 @@ async function poll(){
         try{
           if(reader)await ojBrowser.tabs.update(reader.id,{url,active:true});else reader=await ojBrowser.tabs.create({url,active:true});
           const tab={id:reader.id,url};
-          await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'正在核验 QOJ 读取器：'+tab.url})});
+          await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'正在核验 QOJ 读取器：'+tab.url})});
           const result=await qojReadTab(tab.id,expected=>{
             if(qojBlocked(document))return {error:'页面需要登录或验证'};
             if(location.pathname.replace(/\/$/,'')!==new URL(expected).pathname.replace(/\/$/,''))return {waiting:true};
@@ -119,13 +131,13 @@ async function poll(){
           pages.push({url:tab.url,result});
         }catch(error){pages.push({url,error:error.message});}
       }}finally{if(reader?.id)await ojBrowser.tabs.remove(reader.id).catch(()=>{});}
-      await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'QOJ 页面读取器核验已结束',pages,final:true,ok:pages.some(page=>page.result&&!page.result.error)}),signal:AbortSignal.timeout(10000)});return;
+      await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify({message:'QOJ 页面读取器核验已结束',pages,final:true,ok:pages.some(page=>page.result&&!page.result.error)}),signal:AbortSignal.timeout(10000)});return;
     }
     if(task.oj==='qoj'){
       if(task.contest!==null&&task.contest!==undefined&&!/^[1-9]\d*$/.test(task.contest))return;
       if(task.action==='open-standings'){
         let result;try{if(!task.contest)throw Error('QOJ 比赛编号缺失。');const standings=await openQojStandingsTab(task);result={message:'已读取 QOJ External Standings 完整榜单。',standings,final:true,ok:true};}catch(error){result={message:error.message,final:true,ok:false};}
-        await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(4000)});return;
+        await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(4000)});return;
       }
       if(task.action||! /^[1-9]\d*$/.test(task.problem))return;
       await openSubmissionTask(task,'https://qoj.ac/'+(task.contest?'contest/'+task.contest+'/':'')+'submissions#qojhelper='+task.key);return;
@@ -136,7 +148,7 @@ async function poll(){
       let result;
       try{const standings=await openStandingsTab(task);result={message:'已读取 Friends standings 完整榜单。',standings,final:true,ok:true};}
       catch(e){result={message:'打开榜单失败：'+e.message,final:true,ok:false};}
-      await fetch('http://127.0.0.1:27121/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(4000)});return;
+      await fetch(taskBridgeBase+'/result?token='+task.key.split(':')[1],{method:'POST',body:JSON.stringify(result),signal:AbortSignal.timeout(4000)});return;
     }
     if(task.action||! /^[A-Z]\d*$/.test(task.problem))return;
     const section=task.section==='gym'?'gym':'contest';
@@ -202,8 +214,8 @@ ojBrowser.storage.onChanged?.addListener((changes,area)=>{
 });
 async function restoreShortcuts(){
   if(!ojBrowser.scripting?.executeScript||!ojBrowser.tabs?.query)return;
-  const tabs=await ojBrowser.tabs.query({url:['https://codeforces.com/*','https://www.codeforces.com/*','https://qoj.ac/*']});
-  await Promise.allSettled(tabs.filter(tab=>Number.isInteger(tab.id)).map(tab=>ojBrowser.scripting.executeScript({target:{tabId:tab.id},files:[...(tab.url?.startsWith('https://qoj.ac/')?['qoj.js','qoj-page.js','qoj-worker.js']:[]),'problem.js','samples.js','statement.js','open-settings.js','dashboard.js','shortcut.js']})));
+  const tabs=await ojBrowser.tabs.query({url:['https://codeforces.com/*','https://www.codeforces.com/*','https://qoj.ac/*','https://ac.nowcoder.com/*']});
+  await Promise.allSettled(tabs.filter(tab=>Number.isInteger(tab.id)).map(tab=>ojBrowser.scripting.executeScript({target:{tabId:tab.id},files:[...(tab.url?.startsWith('https://qoj.ac/')?['qoj.js','qoj-page.js','qoj-worker.js']:[]),...(tab.url?.startsWith('https://ac.nowcoder.com/')?['nowcoder.js','nowcoder-page.js','nowcoder-worker.js']:[]),'problem.js','samples.js','statement.js','open-settings.js','dashboard.js','shortcut.js']})));
 }
 function start(){poll();connectWakeup();scheduleTaskCheck();restoreShortcuts().catch(()=>{});}
 async function recoverAfterUpdate(details){
@@ -227,6 +239,14 @@ async function recoverAfterUpdate(details){
 ojBrowser.runtime.onStartup.addListener(start);
 ojBrowser.runtime.onInstalled.addListener(details=>{start();recoverAfterUpdate(details).catch(()=>{});});start();
 ojBrowser.runtime.onMessage.addListener((m,s,reply)=>{
+  if(m.action==='nowcoder-add'){
+    (async()=>{
+      const source=s.tab||((s.url===ojBrowser.runtime.getURL('popup.html')&&Number.isInteger(m.tabId))?await ojBrowser.tabs.get(m.tabId):null);
+      if(!source)throw Error('牛客添加来源无效。');
+      const url=s.tab?s.url:source.url;if(!nowcoderDashboard(url))nowcoderTarget(url);
+      return nowcoderAddFromTab(source.id,url,s.tab?m.startedAt:m.startedAt);
+    })().then(reply).catch(error=>reply({error:error.message}));return true;
+  }
   if(m.action==='qoj-add'){
     (async()=>{
       const source=s.tab||((s.url===ojBrowser.runtime.getURL('popup.html')&&Number.isInteger(m.tabId))?await ojBrowser.tabs.get(m.tabId):null);
@@ -257,13 +277,18 @@ ojBrowser.runtime.onMessage.addListener((m,s,reply)=>{
   }
   if(m.poll&&s.url===ojBrowser.runtime.getURL('options.html')){poll();connectWakeup();reply({});return;}
   const qojSource=m.oj==='qoj'&&s.url?.startsWith('https://qoj.ac/');
-  if((!qojSource&&!s.url?.startsWith('https://codeforces.com/'))||!/^27121:[a-f0-9]{48}$/.test(m.key))return;
+  const nowcoderSource=m.oj==='nowcoder'&&s.tab&&s.url?.startsWith('https://ac.nowcoder.com/');
+  if((!qojSource&&!nowcoderSource&&!s.url?.startsWith('https://codeforces.com/'))||!/^27121:[a-f0-9]{48}$/.test(m.key))return;
   (async()=>{
     if(openedSubmissions.get(m.key)?.failed)throw Error('网页加载超时，任务已停止');
     const watch=!qojSource&&cfPageWatches.get(m.key);
     if(watch&&Number.isInteger(s.tab?.id)){
       if(watch.tabId!==undefined&&watch.tabId!==s.tab.id)throw Error('提交任务与网页标签不匹配');
       watch.tabId=s.tab.id;
+    }
+    if(nowcoderSource&&m.editor){
+      if(!['account','prepare','submit','progress'].includes(m.editor)||m.job?.key!==m.key||nowcoderTarget(s.url).url!==nowcoderTarget(m.job.contest+m.job.problem).url)throw Error('牛客编辑器任务与当前页面不匹配。');
+      return {data:await nowcoderScript(s.tab.id,nowcoderEditorAction,[m.editor,m.job],'MAIN')};
     }
     if(m.cfPage){
       if(watch&&m.cfPage==='ready')stopCfPageRetry(watch);
@@ -275,10 +300,10 @@ ojBrowser.runtime.onMessage.addListener((m,s,reply)=>{
     const [,token]=m.key.split(':');
     const key=trackingKey(m.key),session=ojBrowser.storage.session;
     const route=session?(await session.get(key))[key]:null;
-    const port=route?.port??27121;
+    const port=route?.port??taskBridgePort;
     const r=await fetch(`http://127.0.0.1:${port}/${m.result?'result':'job'}?token=${token}`,m.result?{method:'POST',body:JSON.stringify(m.result)}:{});
     if(!r.ok)throw Error('本机任务不存在或已领取');const data=await r.json();
-    if(watch&&m.result?.phase==='submitting'&&!data.cancelled){watch.posting=true;watchCfPage(watch,m.statusPath||watch.initial);}
+    if(watch&&m.result?.phase==='submitting'&&!data.cancelled){watch.posting=true;if(!nowcoderSource)watchCfPage(watch,m.statusPath||watch.initial);}
     if(m.result?.final)forgetCfPage(m.key);
     if(m.result?.final&&route)void session.remove(key).catch(()=>{});
     if(m.result?.final&&m.result?.ok&&s.tab)setTimeout(()=>ojBrowser.tabs.remove(s.tab.id).catch(()=>{}),500);

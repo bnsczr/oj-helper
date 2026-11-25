@@ -32,7 +32,7 @@ Promise.resolve(ojBrowser.runtime.sendMessage({poll:true})).catch(()=>{});
 if(typeof fetch==='function'&&typeof AbortSignal!=='undefined'){
  (async()=>{
   const status=document.querySelector('#connectionStatus'),{bridgeSecret}=await ojBrowser.storage.local.get('bridgeSecret');if(!bridgeSecret)return;
-  try{const response=await fetch('http://127.0.0.1:27121/health',{headers:{Authorization:'Bearer '+bridgeSecret,'X-Oj-Helper-Platforms':'cf,qoj'},signal:AbortSignal.timeout(3000)});if(status)status.textContent=response.ok?'本机连接正常，已通知后台检查任务。':response.status===403?'本机配对不匹配，请重新保存 submit --pair 显示的配对码。':'本机正在处理其他连接。';}
+  try{const response=await fetch('http://127.0.0.1:27123/health',{headers:{Authorization:'Bearer '+bridgeSecret,'X-Oj-Helper-Platforms':'cf,qoj,nowcoder'},signal:AbortSignal.timeout(3000)});const health=response.ok?await response.json():null;if(status)status.textContent=response.ok?(health?.service==='oj-helper'?'本机连接正常，已通知后台检查任务。':'任务端口由其他程序响应，请检查端口 27123。'):response.status===403?'本机配对不匹配，请重新保存 submit --pair 显示的配对码。':'本机正在处理其他连接。';}
   catch{if(status)status.textContent='本机当前没有等待中的提交或诊断任务。';}
  })();
 }

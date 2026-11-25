@@ -1,0 +1,51 @@
+{
+  "msg": "OK",
+  "code": 0,
+  "data": {
+    "remoteLanguageOptions": [],
+    "data": [
+      {
+        "memory": 308,
+        "length": 386,
+        "index": "A",
+        "languageCategoryName": "C++",
+        "language": "G++",
+        "displayLanguage": "G++",
+        "userId": 797015968,
+        "languageName": "C++(g++ 13)",
+        "isTeam": false,
+        "statusMessage": "答案正确",
+        "submissionId": 85656149,
+        "submitTime": 1795347670000,
+        "time": 2,
+        "problemId": 323979
+      },
+      {
+        "memory": 3300,
+        "length": 959,
+        "index": "B",
+        "languageCategoryName": "C++",
+        "language": "C++",
+        "displayLanguage": "C++",
+        "userId": 214039626,
+        "languageName": "C++（clang++18）",
+        "isTeam": false,
+        "statusMessage": "答案正确",
+        "submissionId": 85647749,
+        "submitTime": 1795340734000,
+        "time": 33,
+        "problemId": 323981
+      }
+    ],
+    "isContestFinished": true,
+    "basicInfo": {
+      "basicUid": -1,
+      "contestId": 142560,
+      "pageCount": 100,
+      "pageSize": 2,
+      "statusCount": 200,
+      "searchUserName": "",
+      "pageCurrent": 1
+    }
+  }
+}

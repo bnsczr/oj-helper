@@ -1,5 +1,7 @@
 'use strict';
 const http=require('node:http');
+// 27121 is Competitive Companion / CPH's port. Keep our task HTTP service separate.
+const DEFAULT_BRIDGE_PORT=27123;
 function createBridgeHandler({secret,token,job,onEvent,onAnnounce=()=>{},onReceive=()=>{},isCancelled=()=>false,beforeSubmit=()=>true,trackingPort=()=>undefined}) {
   let announced=false,received=false,claimed=false,done=false,retryAt=0,route;
   const receive=()=>{if(!received){received=true;onReceive();}};
@@ -10,16 +12,17 @@ function createBridgeHandler({secret,token,job,onEvent,onAnnounce=()=>{},onRecei
     const send=(status,value)=>{res.writeHead(status);res.end(JSON.stringify(value));};
     if(req.method==='GET'&&u.pathname==='/pending'){
       if(req.headers.authorization!==`Bearer ${secret}`)return send(403,{});
-      if(job.oj==='qoj'&&!String(req.headers['x-oj-helper-platforms']||'cf').split(',').includes('qoj'))return send(200,{});
+      if(job.oj&&job.oj!=='cf'&&!String(req.headers['x-oj-helper-platforms']||'cf').split(',').includes(job.oj))return send(200,{});
       if(job.oj!=='qoj'&&job.section==='gym'&&!job.action&&req.headers['x-oj-helper-gym']!=='1')return send(200,{});
       if(job.verdictMode==='contest'&&req.headers['x-oj-helper-contest-mode']!=='1')return send(200,{});
       const supportsTracking=req.headers['x-oj-helper-tracking-port']==='1';
       if(done||received||announced&&(Date.now()<retryAt||route&&!supportsTracking))return send(200,{});
       retryAt=!job.action&&req.headers['x-oj-helper-receipt']==='1'?Date.now()+700:Infinity;
       if(!announced){route=supportsTracking?trackingPort():undefined;announced=true;onAnnounce(route);}
+      // The task-key prefix is a legacy identifier, not the HTTP listening port.
       return send(200,{key:`27121:${token}`,oj:job.oj,action:job.action,section:job.section,contest:job.contest,problem:job.problem,trackingPort:route});
     }
-    if(req.method==='GET'&&u.pathname==='/health')return req.headers.authorization===`Bearer ${secret}`?send(200,{ready:true,announced,claimed,done}):send(403,{});
+    if(req.method==='GET'&&u.pathname==='/health')return req.headers.authorization===`Bearer ${secret}`?send(200,{service:'oj-helper',ready:true,announced,claimed,done}):send(403,{});
     if(u.searchParams.get('token')!==token)return send(403,{});
     if(req.method==='POST'&&u.pathname==='/claim'&&announced&&!done){receive();return send(200,{});}
     if(req.method==='GET'&&u.pathname==='/job'&&!claimed&&!done){claimed=true;receive();return send(200,isCancelled()?{cancelled:true}:job);}
@@ -47,4 +50,4 @@ function createBridgeHandler({secret,token,job,onEvent,onAnnounce=()=>{},onRecei
   };
 }
 const createBridge=options=>http.createServer(createBridgeHandler(options));
-module.exports={createBridge,createBridgeHandler};
+module.exports={createBridge,createBridgeHandler,DEFAULT_BRIDGE_PORT};

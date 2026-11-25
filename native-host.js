@@ -30,8 +30,9 @@ async function finishAddition(result,message,openEditor){
  }
  if(!result.mappingOnly&&(dashboard?settings.dashboardStatement:settings.problemStatement)){
   try{
-   const added=result.oj==='qoj'?result.addition:dashboard?{...dashboardFromUrl(message.url),kind:'contest',directory:message.directory,statement:contestStatement(dashboardFromUrl(message.url),message.problems)}:{kind:'problem',contest:parseProblem(result.defaultProblem).contest,directory:message.directory,statement:message.statement};
-   result.statementPath=await saveStatement(result.oj==='qoj'?{activeOj:'qoj',qoj:{lastAddition:added}}:{lastAddition:added});targets.push(result.statementPath);
+   const separate=result.oj&&result.oj!=='cf';
+   const added=separate?result.addition:dashboard?{...dashboardFromUrl(message.url),kind:'contest',directory:message.directory,statement:contestStatement(dashboardFromUrl(message.url),message.problems)}:{kind:'problem',contest:parseProblem(result.defaultProblem).contest,directory:message.directory,statement:message.statement};
+   result.statementPath=await saveStatement(separate?{activeOj:result.oj,[result.oj]:{lastAddition:added}}:{lastAddition:added});targets.push(result.statementPath);
   }catch(error){warnings.push('题面自动保存失败：'+error.message);}
  }
  if(targets.length){
@@ -45,6 +46,10 @@ async function prepareImport(message,stateFile){
  if(message.earlyMapping!==true&&verdictModeFor(readPreferences(stateFile))!=='contest')return {mappingOnly:false};
  const {url,directory,problems,oj,startedAt,recoverSession}=message,options={importId:randomUUID(),earlyMapping:message.earlyMapping===true,recoverSession};
  if(problems&&Number.isSafeInteger(startedAt)&&startedAt>0&&startedAt<=Date.now())options.startedAt=startedAt;
+ if(oj==='nowcoder'){
+  const result=await require('./nowcoder-files').createNowcoderFiles({...message,action:problems?'nowcoder-create-dashboard':'nowcoder-create',...(problems?{}:{problem:{url}})},stateFile,options);
+  delete result.addition;return result;
+ }
  if(oj==='qoj'){
   const draft=problem=>({url:problem.url,index:problem.index,title:problem.title,statement:'# 题面待读取'});
   const result=await require('./qoj-files').createQojFiles(problems?{action:'qoj-create-dashboard',directory,url,problems:problems.map(draft)}:{action:'qoj-create',directory,problem:draft({url,title:message.title})},stateFile,options);
@@ -66,7 +71,7 @@ async function cacheImport({oj,importId,statement,contests},stateFile=preference
 async function convertImportPdf({base64,url}){
  if(typeof base64!=='string'||base64.length>24*1024*1024||!/^[A-Za-z0-9+/]*={0,2}$/.test(base64))throw Error('PDF 数据无效或过大。');
  const source=new URL(url);
- if(source.protocol!=='https:'||!['codeforces.com','www.codeforces.com','qoj.ac'].includes(source.host)||source.username||source.password)throw Error('PDF 链接无效。');
+ if(source.protocol!=='https:'||!['codeforces.com','www.codeforces.com','qoj.ac'].includes(source.host)&&!/(?:^|\.)nowcoder\.com$/.test(source.hostname)||source.port||source.username||source.password)throw Error('PDF 链接无效。');
  const bytes=Buffer.from(base64,'base64');
  if(bytes.length>16*1024*1024||!bytes.subarray(0,1024).includes(Buffer.from('%PDF-')))throw Error('题面响应不是 PDF。');
  const {pages}=await require('./qoj-pdf').pdfToMarkdown(bytes,{renderImages:false});
@@ -96,6 +101,7 @@ async function handle(message,{secretFile=path.join(__dirname,'.bridge-secret'),
    return result;
   }
   const options={finishId:message.finishId};
+  if(['nowcoder-create','nowcoder-create-dashboard'].includes(message.action)){const result=await finishAddition(await require('./nowcoder-files').createNowcoderFiles(message,stateFile,options),message,openEditor);delete result.addition;return result;}
   if(['qoj-create','qoj-create-dashboard'].includes(message.action)){const result=await finishAddition(await require('./qoj-files').createQojFiles(message,stateFile,options),message,openEditor);delete result.addition;return result;}
   if(message.action==='create-dashboard')return await finishAddition(await createContestFiles(message.directory,message.url,message.problems,stateFile,message.initialContent,options),message,openEditor);
   if(message.action!=='create')throw Error('未知操作');

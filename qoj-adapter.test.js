@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const {qojTarget,qojDashboard}=require('./extension/qoj');
-const {verdictRefreshInterval}=require('./extension/verdict');
+const {verdictRefreshInterval,shouldReadChecker}=require('./extension/verdict');
 const {page,account,form,submission,card,zip,pdfDocument}=require('./test-support/qoj-fixtures');
 const {zipSamples,createQojFiles}=require('./qoj-files');
 const {readPreferences,resetCliState,languageFor,fileKey}=require('./preferences');
@@ -96,7 +96,7 @@ test('QOJ 浏览器任务按账号、题目、语言核对且单次点击，完�
  const store=new Map(),events=[],navigations=[];let clicks=0;
  const job={oj:'qoj',problem:'123',contest:'42',url:'https://qoj.ac/contest/42/problem/123',source:'int main(){}',language:'C++23',fileName:'A.cpp'};
  const script=fs.readFileSync(require.resolve('./extension/qoj-content'),'utf8');
- const shared={verdictRefreshInterval,sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},history:{replaceState:()=>{}},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}return {data:job};}}},setTimeout:callback=>setImmediate(callback)};
+ const shared={verdictRefreshInterval,shouldReadChecker,sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},history:{replaceState:()=>{}},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}return {data:job};}}},setTimeout:callback=>setImmediate(callback)};
  let current=page(account+submission(100),'https://qoj.ac/contest/42/submissions#qojhelper=27121:'+'a'.repeat(48),shared);current.context.location.assign=url=>navigations.push(url);
  await vm.runInContext(script,current.context);assert.deepEqual(navigations,[job.url]);
  const FakeFile=class{constructor(chunks,name){this.source=chunks.join('');this.name=name;}};

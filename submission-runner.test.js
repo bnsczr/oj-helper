@@ -154,6 +154,7 @@ test('第一份 pending 时 Ctrl+C，下一份同题提交可立即领取且两�
  }
  async function claim(run){
   await until(()=>run.messages.some(message=>message.type==='status'&&message.message==='等待浏览器领取'));
+  assert.equal(run.messages[0]?.message,'Connecting');
   const task=await fetch('http://127.0.0.1:'+fixture.options.port+'/pending',{headers:{Authorization:'Bearer paired','X-Oj-Helper-Contest-Mode':'1','X-Oj-Helper-Tracking-Port':'1'},signal:AbortSignal.timeout(2000)}).then(response=>response.json());
   assert.notEqual(task.trackingPort,fixture.options.port);
   const token=task.key.split(':')[1];

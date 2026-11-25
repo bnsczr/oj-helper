@@ -15,20 +15,53 @@ function resolveSourceFile(input,state,{cwd=process.cwd()}={}){
  if(typeof directory==='string'&&path.isAbsolute(directory))return path.join(directory,input);
  return local;
 }
-async function confirmSubmission(rl,spec,{saveProblem=value=>updateOjPreferences({defaultProblem:value},spec.oj||'cf'),log=console.log}={}){
+function parseSubmissionArgs(args){
+ const options={};
+ for(let i=0;i<args.length;i++){
+  const arg=args[i];
+  if(arg==='-y'||arg==='-n'){
+   const answer=arg.slice(1);
+   if(options.answer&&options.answer!==answer)throw Error('-y 与 -n 不能同时使用');
+   options.answer=answer;
+  }else if(arg==='-c'){
+   if(options.problem!==undefined)throw Error('-c 不能重复指定');
+   const value=args[++i];
+   if(!value||value.startsWith('--')||['-y','-n','-c'].includes(value))throw Error('-c 后需要题号或题目链接，例如 -c -1A');
+   options.problem=value.startsWith('-')?value.slice(1):value;
+  }else if(arg==='--lang'||arg==='--browser'){
+   const value=args[++i];if(!value||value.startsWith('-'))throw Error('参数缺少值：'+arg);
+   options[arg==='--lang'?'language':'browser']=value;
+  }else if(arg.startsWith('-'))throw Error('未知参数：'+arg);
+  else if(options.file)throw Error('只能指定一个源码文件');
+  else options.file=arg;
+ }
+ if(!options.file)throw Error('用法：submit A.cpp [-y | -n] [-c 题号] [--lang 编译器]');
+ return options;
+}
+async function confirmSubmission(rl,spec,{saveProblem=value=>updateOjPreferences({defaultProblem:value},spec.oj||'cf'),log=console.log,answer,problem:changeProblem}={}){
+ const change=async value=>{
+  const problem=parseProblem(value,spec.oj||'cf');
+  const saved=spec.oj==='nowcoder'?problem.url:spec.oj==='qoj'?(problem.contest?problem.url:problem.problem):cfProblemKey(problem);
+  await saveProblem(saved);
+  Object.assign(spec,{section:undefined},problem);
+  log('默认题号已保存：'+saved);
+ };
+ if(changeProblem!==undefined)await change(changeProblem);
+ if(answer!==undefined){
+  log(terminalMessage('题号',problemLabel(spec)));
+  log(terminalMessage('语言',spec.language));
+  if(answer==='n')return false;
+  if(answer!=='y')throw Error('无效的确认选项');
+  if(!(spec.oj==='qoj'?spec.problem:spec.contest))throw Error('没有默认题号，请使用 -c 指定题号后再提交');
+  return true;
+ }
  while(true){
   log(terminalMessage('题号',problemLabel(spec)));
   log(terminalMessage('语言',spec.language));
   const answer=(await rl.question('确认提交  [y] 提交  [n] 取消  [c] 修改默认题号 > ')).trim().toLowerCase();
   if(answer==='c'){
-   const value=await rl.question(spec.oj==='qoj'?'QOJ 数字题号或题目网址 > ':'CF 题号（例如 2278F）或 Gym 题目网址 > ');
-   try{
-    const problem=parseProblem(value,spec.oj||'cf');
-    const saved=spec.oj==='qoj'?(problem.contest?problem.url:problem.problem):cfProblemKey(problem);
-    await saveProblem(saved);
-    Object.assign(spec,{section:undefined},problem);
-    log('默认题号已保存：'+saved);
-   }catch(e){log(e.message);}
+   const value=await rl.question(spec.oj==='nowcoder'?'牛客比赛题号（例如 142560A）或题目网址 > ':spec.oj==='qoj'?'QOJ 数字题号或题目网址 > ':'CF 题号（例如 2278F）或 Gym 题目网址 > ');
+   try{await change(value);}catch(e){log(e.message);}
    continue;
   }
   if(answer==='y'){
@@ -55,18 +88,29 @@ async function main(){
  if(args[0]==='--pair'){console.log('配对码（请勿分享）：\n'+getSecret()+'\n在扩展详情 → 扩展程序选项中粘贴并保存。');return;}
  if(args[0]==='--install-native'){const {installNative}=require('./native-install');const ids=installNative(args.length>1?args.slice(1):undefined);console.log('oj-helper 本机助手已安装。请重新加载浏览器扩展。已注册扩展：'+ids.join('、'));return;}
  if(args[0]==='--serve-files'){requireAvailableOj(readPreferences());try{await require('./files-server').serveFiles(getSecret());}catch(e){if(e.code==='EADDRINUSE')throw Error('文件助手端口 27122 已被占用；若助手已在运行，无需再次启动。');throw e;}return;}
- if(!args.length||args.includes('--help')){const mode=ojModeFor(readPreferences());console.log('当前 OJ：'+mode.name+(mode.available?'':'（功能暂未实现，请运行 oj CF）')+'\noj CF / oj qoj：切换 OJ 模式\nsubmit A.cpp [--lang 编译器名称片段]（题号取最近点击 + 或 c 保存的默认题号）\nsubmit status：查看最近 10 次提交和比赛统计\nsubmit clear：重置所有命令行状态（clear() 请加引号）\nsubmit --pair：显示浏览器扩展配对码\nsubmit --install-native [扩展ID]：一次性连接浏览器自动文件助手（无需常驻终端）\nsubmit --serve-files：旧版文件助手兼容入口\n浏览器需已运行；正常提交在后台完成，结果显示在终端。');return;}
+ if(!args.length||args.includes('--help')){const mode=ojModeFor(readPreferences());console.log('当前 OJ：'+mode.name+(mode.available?'':'（功能暂未实现，请运行 oj CF）')+'\noj CF / oj qoj / oj nowcoder：切换 OJ 模式\nsubmit A.cpp [-y | -n] [-c 题号] [--lang 编译器名称片段]\n-y 直接确认提交；-n 取消；-c -1A 修改默认题号为 1A（也接受 -c 1A 或题目链接）\nsubmit A.cpp -c -1A -y：保存默认题号并直接提交，无需输入确认\n选项写在同一条 submit 命令中，不使用 && 连接\nsubmit status：查看最近 10 次提交和比赛统计\nsubmit clear：重置所有命令行状态（clear() 请加引号）\nsubmit --pair：显示浏览器扩展配对码\nsubmit --install-native [扩展ID]：一次性连接浏览器自动文件助手（无需常驻终端）\nsubmit --serve-files：旧版文件助手兼容入口\n浏览器需已运行；正常提交在后台完成，结果显示在终端。');return;}
+ const options=parseSubmissionArgs(args);
  const state=readPreferences(),mode=requireAvailableOj(state);
- const file=resolveSourceFile(args[0],profileFor(state,mode.id)),target=defaultFor(file,state,mode.id),spec={oj:mode.id,...(target?parseProblem(target,mode.id):{}),language:languageFor(file,state,mode.id),fileName:path.basename(file)};const source=fs.readFileSync(file,'utf8');if(!source.trim())throw Error('源码为空');
- for(let i=1;i<args.length;i++){if(args[i]==='--lang'&&args[i+1])spec.language=args[++i];else if(args[i]==='--browser'&&args[i+1]){i++;console.log('后台模式使用已配对的浏览器，忽略 --browser。');}else throw Error('未知参数或参数缺少值：'+args[i]);}
- const rl=readline.createInterface({input:process.stdin,output:process.stdout});let confirmed;
- const prompt=process.stdout.isTTY?rl:{question:label=>rl.question(label.trimEnd()+'\n')};
+ const file=resolveSourceFile(options.file,profileFor(state,mode.id)),target=options.problem===undefined?defaultFor(file,state,mode.id):undefined;
+ const language=languageFor(file,state,mode.id);
+ const spec={oj:mode.id,...(target?parseProblem(target,mode.id):{}),language:options.language||language,fileName:path.basename(file)};
+ const source=options.answer==='n'?undefined:fs.readFileSync(file,'utf8');if(source!==undefined&&!source.trim())throw Error('源码为空');
+ if(options.browser)console.log('后台模式使用已配对的浏览器，忽略 --browser。');
+ let rl,confirmed;
+ // Save a -c target before opening stdin, so piped confirmation is not consumed
+ // while the preference write is waiting for its lock.
+ const prompt={question:label=>{
+  rl??=readline.createInterface({input:process.stdin,output:process.stdout});
+  return rl.question(process.stdout.isTTY?label:label.trimEnd()+'\n');
+ }};
  try{
-  console.log('── 提交 · '+mode.name+' ──');
-  console.log(terminalMessage('文件',file));
-  console.log(terminalMessage('模式',verdictModeFor(state)==='contest'?'比赛':'正常'));
-  confirmed=await confirmSubmission(prompt,spec,{saveProblem:value=>saveDefault(file,value,undefined,mode.id)});
- }finally{rl.close();}
+  if(options.answer!=='y'){
+   console.log('── 提交 · '+mode.name+' ──');
+   console.log(terminalMessage('文件',file));
+   console.log(terminalMessage('模式',verdictModeFor(state)==='contest'?'比赛':'正常'));
+  }
+  confirmed=await confirmSubmission(prompt,spec,{saveProblem:value=>saveDefault(file,value,undefined,mode.id),answer:options.answer,problem:options.problem,log:options.answer==='y'?()=>{}:console.log});
+ }finally{rl?.close();}
  if(!confirmed){console.log(terminalMessage('提交','已取消'));return;}
  const confirmedState=await refreshSubmissionStatus(),current=profileFor(confirmedState,mode.id);
  spec.verdictMode=verdictModeFor(confirmedState);
@@ -78,4 +122,4 @@ async function main(){
  process.exitCode=await monitor;
  await saveLanguage;
 }
-if(require.main===module)main().catch(e=>{console.error(terminalMessage('错误',e.message));process.exitCode=1;});module.exports={parse,confirmSubmission,resolveSourceFile};
+if(require.main===module)main().catch(e=>{console.error(terminalMessage('错误',e.message));process.exitCode=1;});module.exports={parse,parseSubmissionArgs,confirmSubmission,resolveSourceFile};

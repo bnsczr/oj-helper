@@ -2,7 +2,7 @@
 const {fork}=require('node:child_process');
 const {randomBytes}=require('node:crypto');
 const {createServer}=require('node:http');
-const {createBridgeHandler}=require('./bridge');
+const {createBridgeHandler,DEFAULT_BRIDGE_PORT}=require('./bridge');
 const {notifyUntilReceived}=require('./wakeup');
 const {recordSubmission,preferencesFile}=require('./preferences');
 const {problemLabel,readResult,readSubmissionId}=require('./terminal-ui');
@@ -19,7 +19,7 @@ function retire(server){
  });
 }
 
-async function startSubmission({job,context,secret,token,stateFile=preferencesFile,port=27121,timeout=600000},emit){
+async function startSubmission({job,context,secret,token,stateFile=preferencesFile,port=DEFAULT_BRIDGE_PORT,timeout=600000},emit){
  const receipt=new AbortController();
  const deadline=Date.now()+timeout;
  let received=false,posting=false,interrupted=false,closed=false,finalizing=false,id,timer,reminder,postedAt,submittedAt,judgedSummary;
@@ -96,12 +96,12 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
   await listen(server,port);
  }catch(error){
   await retire(tracker);
-  if(error.code==='EADDRINUSE')throw Error('浏览器还在确认另一份提交，或任务端口被占用。请等网站确认提交编号后重试。');
+  if(error.code==='EADDRINUSE')throw Error('oj-helper 任务端口 '+port+' 被占用。浏览器可能还在确认另一份提交，请等网站确认提交编号后重试。');
   throw error;
  }
  emit({type:'ready',port:server.address().port});
  emit({type:'status',message:'等待浏览器领取'});
- reminder=setTimeout(()=>emit({type:'notice',message:'请确认浏览器正在运行，扩展已配对。配对命令为 submit --pair。'}),45000);
+ reminder=setTimeout(()=>emit({type:'notice',message:'请确认浏览器扩展已重新加载到当前项目版本，并已配对。配对命令为 submit --pair。'}),45000);
  timer=setTimeout(()=>{
   let message='等待浏览器扩展领取任务超时。请确认浏览器已打开，并检查 oj-helper 扩展的本机连接。';
   if(posting||id)message='等待超时，结果未知。请先核对网站提交记录，避免重复提交。';
@@ -128,7 +128,7 @@ function runSubmission(options,view){
  return new Promise((resolve,reject)=>{
   const monitor=fork(__filename,[],{detached:true,windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
   let ended=false;
-  const release=()=>{process.removeListener('SIGINT',interrupt);if(monitor.connected)monitor.disconnect();monitor.unref();};
+  const release=()=>{view.close?.();process.removeListener('SIGINT',interrupt);if(monitor.connected)monitor.disconnect();monitor.unref();};
   const interrupt=()=>{
    if(ended)return;
    ended=true;
@@ -148,6 +148,7 @@ function runSubmission(options,view){
    if(['status','notice','failure'].includes(message.type))view[message.type](message.message);
    if(message.type==='done'){ended=true;release();resolve(message.code);}
   });
+  view.status('Connecting');
   monitor.send({type:'start',...options,token:randomBytes(24).toString('hex')},error=>{
    if(error&&!ended){ended=true;release();reject(error);}
   });

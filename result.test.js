@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {isFinalVerdict,matchesSubmission,readVerdict,readChecker,contestVerdict,contestReport}=require('./extension/verdict');
+const {isFinalVerdict,matchesSubmission,readVerdict,readChecker,contestVerdict,contestReport,shouldReadChecker}=require('./extension/verdict');
 const {selectLanguage}=require('./extension/languages');
 const pending={contest:'2278',problem:'F',handle:'TheSunrise',baseline:100,selectedLanguage:'GNU G++23 14.2 (64 bit, msys2)',deadline:Date.now()+60000};
 const record={id:101,links:['/profile/TheSunrise','/problemset/problem/2278/F'],language:'GNU C++23 (64)'};
@@ -28,7 +28,7 @@ test('从当前结果网页回传 Accepted，不抓取状态页或源码页',asy
  const verdictCell={textContent:'Accepted',querySelector:()=>null};
  const row={dataset:{submissionId:'101'},cells:Array.from({length:8},()=>({textContent:''})),querySelectorAll:()=>record.links.map(h=>({getAttribute:()=>h})),querySelector:q=>q==='td.status-verdict-cell'?verdictCell:q.includes('submissionid')?{textContent:'101'}:q.includes('time-consumed')?{textContent:'62 ms'}:q.includes('memory-consumed')?{textContent:'100 KB'}:null};row.cells[4].textContent=record.language;row.cells[5]=verdictCell;
  const document={title:'Status - Codeforces',createElement:()=>({}),documentElement:{append:()=>{}},querySelector:()=>null,querySelectorAll:q=>q==='tr[data-submission-id]'?[row]:[]};
- const context={document,location:{hash:'',pathname:'/problemset/status',search:'?my=on',assign:()=>assert.fail("不应为 checker 导航"),reload:()=>assert.fail('不应刷新')},sessionStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},chrome:{runtime:{sendMessage:async m=>{events.push(m.result);return {data:{}};}}},URLSearchParams,Date,setTimeout,decodeURIComponent,isFinalVerdict,matchesSubmission,readVerdict,readChecker,fetch:()=>assert.fail('不应发起 fetch')};
+ const context={document,location:{hash:'',pathname:'/problemset/status',search:'?my=on',assign:()=>assert.fail("不应为 checker 导航"),reload:()=>assert.fail('不应刷新')},sessionStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},chrome:{runtime:{sendMessage:async m=>{events.push(m.result);return {data:{}};}}},URLSearchParams,Date,setTimeout,decodeURIComponent,isFinalVerdict,matchesSubmission,readVerdict,readChecker,shouldReadChecker,fetch:()=>assert.fail('不应发起 fetch')};
  await vm.runInNewContext(fs.readFileSync(require.resolve('./extension/content'),'utf8'),context);
  assert.match(events.find(e=>e?.phase==='judged').message,/Accepted.*62 ms.*100 KB$/);
  assert.ok(events.some(e=>e?.message.includes('提交编号：101')));assert.match(events.at(-1).message,/Accepted.*62 ms.*100 KB.*checker：无法得知结果/);assert.equal(events.at(-1).final,true);
@@ -68,7 +68,7 @@ for(const route of ['contest','practice','virtual','gym'])test(`CF ${route} 在�
   if(query==='#sidebar'&&route==='virtual')return {textContent:'Contest is running\nVirtual Participation\nregister for practice and you will be able to submit'};
   return query==='.second-level-menu a[href="'+base+'/my"]'||query==='.status-frame-datatable'&&practice?{}:null;
  },querySelectorAll:query=>query==='tr[data-submission-id]'&&practice?[row]:[]};
- const context={document,location:{hash:'#cfhelper=27121:'+'a'.repeat(48),pathname:base+'/my',search:'',assign:url=>navigation.push(url)},history:{replaceState:()=>{}},sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}if(message.cfPage)return {data:{}};claims++;return {data:job};}}},URLSearchParams,Date,setTimeout:callback=>setImmediate(callback),decodeURIComponent,Event,selectLanguage,isFinalVerdict,matchesSubmission,readVerdict,readChecker,contestReport,fetch:()=>assert.fail('不得后台抓取 CF')};
+ const context={document,location:{hash:'#cfhelper=27121:'+'a'.repeat(48),pathname:base+'/my',search:'',assign:url=>navigation.push(url)},history:{replaceState:()=>{}},sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},chrome:{runtime:{sendMessage:async message=>{if(message.result){events.push(message.result);return {data:{}};}if(message.cfPage)return {data:{}};claims++;return {data:job};}}},URLSearchParams,Date,setTimeout:callback=>setImmediate(callback),decodeURIComponent,Event,selectLanguage,isFinalVerdict,matchesSubmission,readVerdict,readChecker,contestReport,shouldReadChecker,fetch:()=>assert.fail('不得后台抓取 CF')};
  const script=fs.readFileSync(require.resolve('./extension/content'),'utf8');
  await vm.runInNewContext(script,context);
  const submit=practice?'/problemset/submit?contestId=2278&problemIndex=F':base+'/submit?problemIndex=F';

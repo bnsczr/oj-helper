@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const {main:mode}=require('./mode'),{selectOj,resetCliState,readPreferences,ojModeFor}=require('./preferences');
 const {page,submission,card}=require('./test-support/qoj-fixtures');
-const {contestVerdict,isPenaltyVerdict}=require('./extension/verdict');
+const {contestVerdict,isPenaltyVerdict,shouldReadChecker}=require('./extension/verdict');
 const source=file=>fs.readFileSync(require.resolve('./extension/'+file),'utf8');
 
 test('比赛模式独立于 OJ 切换，重置后恢复正常模式和 Codeforces',async()=>{
@@ -22,6 +22,34 @@ function monitorPage(html,url,site,pendingKey,job,advance){
  const p=page(html,url,{URLSearchParams,sessionStorage:{getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},chrome:{runtime:{sendMessage:async message=>{if(message.result)events.push(message.result);return {data:{}};}}},setTimeout:callback=>setImmediate(()=>{advance(p.document);callback();})});
  p.run(source('verdict'));return {...p,events};
 }
+
+test('只有 AC 和 WA 读取 checker，其他结果及复合判定跳过',()=>{
+ for(const value of ['Accepted','Wrong answer on test 9','AC ✓','WA','CORRECT','WRONG-ANSWER'])assert.equal(shouldReadChecker(value),true,value);
+ for(const value of ['Compilation error','CE','TLE','TL','Runtime error','MLE','ILE','OLE','PE','Judgement failed','Pretests passed','pending','100','AC, TL','AC，WA'])assert.equal(shouldReadChecker(value),false,value);
+});
+
+test('CF 普通模式的非 AC/WA 结论立即结束，不打开或读取 checker',async()=>{
+ for(const verdict of ['Time limit exceeded on test 4','Runtime error on test 2','Memory limit exceeded','Idleness limit exceeded','Compilation error','Output limit exceeded','Presentation error','Denial of judgement']){
+  const html='<table><tr data-submission-id="101"><td class="status-verdict-cell">'+verdict+'</td><td class="time-consumed-cell">62 ms</td><td class="memory-consumed-cell">100 KB</td><td><a class="view-source">details</a></td></tr></table>';
+  const p=monitorPage(html,'https://codeforces.com/problemset/status?my=on','cfhelper','cfhelper-pending',{id:101,verdictMode:'normal',deadline:Date.now()+5000},()=>{});
+  let clicks=0,reads=0;p.document.querySelector('.view-source').click=()=>clicks++;p.context.readChecker=()=>{reads++;return 'unexpected';};
+  await p.run(source('content'));
+  assert.equal(clicks,0,verdict);assert.equal(reads,0,verdict);assert.equal(p.events.at(-1).ok,true,verdict);
+  assert.ok(p.events.at(-1).message.includes(verdict));assert.equal(p.events.at(-1).rawVerdict,verdict);
+  assert.doesNotMatch(p.events.map(event=>event.message).join('\n'),/checker/i);
+  assert.ok(!p.events.some(event=>event.phase==='judged'));
+ }
+});
+
+test('CF 恢复旧版 checker 等待时，非 AC/WA 的缓存结果直接结束',async()=>{
+ const p=monitorPage('','https://codeforces.com/problemset/status?my=on','cfhelper','cfhelper-pending',{
+  id:101,verdictMode:'normal',resultSummary:'提交 101：Compilation error | 0 ms | 0 KB',deadline:Date.now()+5000
+ },()=>{});
+ p.context.readChecker=()=>assert.fail('编译错误不应读取 checker');
+ await p.run(source('content'));
+ assert.equal(p.events.at(-1).ok,true);assert.equal(p.events.at(-1).message,'提交 101：Compilation error | 0 ms | 0 KB');
+ assert.ok(!p.events.some(event=>event.phase==='judged'));
+});
 
 test('CF 比赛模式不会输出运行中的测试编号，也不打开 checker 弹窗',async()=>{
  const html='<table><tbody><tr data-submission-id="101"><td class="status-verdict-cell">Running on test 4</td><td class="time-consumed-cell">62 ms</td><td class="memory-consumed-cell">100 KB</td><td><a class="view-source">checker</a></td></tr></tbody></table>';

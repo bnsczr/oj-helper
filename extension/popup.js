@@ -9,8 +9,13 @@ document.querySelector('#settings').onclick=()=>ojBrowser.runtime.openOptionsPag
  const status=document.querySelector('#status');
  status.textContent='正在添加…';
  try{
+  const startedAt=Date.now();
   const [tab]=await ojBrowser.tabs.query({active:true,currentWindow:true});const dashboard=dashboardFromUrl(tab?.url);
   ojBrowser.runtime.onMessage?.addListener(message=>{if(message.action==='oj-import-progress'&&message.tabId===tab?.id)status.textContent=message.text;});
+  if(tab?.url?.startsWith('https://ac.nowcoder.com/')){
+   const data=await waitForAdd(ojBrowser.runtime.sendMessage({action:'nowcoder-add',tabId:tab.id,startedAt}),900000);
+   if(!data||data.error)throw Error(data?.error||'牛客添加失败。');status.textContent=nowcoderAdditionSummary(data);return;
+  }
   if(tab?.url?.startsWith('https://qoj.ac/')){
    status.textContent='正在添加：读取 QOJ 题面、PDF 及样例附件…';
    const data=await waitForAdd(ojBrowser.runtime.sendMessage({action:'qoj-add',tabId:tab.id}),900000);

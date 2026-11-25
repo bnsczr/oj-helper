@@ -1,11 +1,18 @@
 const {normalizeOpenSettings}=require('./extension/open-settings');
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),vm=require('node:vm');
 const {DEFAULT_INITIAL_CONTENT}=require('./extension/template');
-async function options(initial={}){
+async function options(initial={},extra={}){
  const state={...initial},elements={};const document={querySelector:selector=>elements[selector]||(elements[selector]={value:'',textContent:''})};
  const chrome={runtime:{id:'test-extension',sendMessage:()=>{}},storage:{local:{get:async key=>({[key]:state[key]}),set:async data=>Object.assign(state,data)}}};
- vm.runInNewContext(fs.readFileSync(require.resolve('./extension/options'),'utf8'),{document,chrome,DEFAULT_INITIAL_CONTENT,normalizeOpenSettings});await new Promise(resolve=>setImmediate(resolve));return {state,elements};
+ vm.runInNewContext(fs.readFileSync(require.resolve('./extension/options'),'utf8'),{document,chrome,DEFAULT_INITIAL_CONTENT,normalizeOpenSettings,...extra});await new Promise(resolve=>setImmediate(resolve));return {state,elements};
 }
+
+test('设置页只将独立端口上真正的 oj-helper 服务识别为正常连接',async()=>{
+ for(const [health,expected] of [[{service:'oj-helper',ready:true},/本机连接正常/],[{empty:true},/其他程序响应/]]){
+  const result=await options({bridgeSecret:'paired'},{AbortSignal,fetch:async url=>{assert.equal(url,'http://127.0.0.1:27123/health');return {ok:true,json:async()=>health};}});
+  assert.match(result.elements['#connectionStatus'].textContent,expected);
+ }
+});
 test('初始模板设置：缺省加载、保存自定义、恢复默认',async()=>{
  const {state,elements}=await options();assert.equal(elements['#initialContent'].value,DEFAULT_INITIAL_CONTENT);
  elements['#initialContent'].value='// user template\n';await elements['#saveInitialContent'].onclick();assert.equal(state.initialContent,'// user template\n');

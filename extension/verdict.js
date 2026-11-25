@@ -43,6 +43,11 @@ function contestReport(value,{qoj=false}={}){
  return {label:result,color:result==='CORRECT'?32:result==='COMPILATION-ERROR'||result==='UNKNOW-ERROR'?33:31};
 }
 function isCompilationError(value){return contestVerdict(value)==='compiler-error';}
+function shouldReadChecker(value){
+ const text=String(value??'').trim();
+ if(/[,，]/.test(text))return false;
+ return ['CORRECT','WRONG-ANSWER'].includes(contestReport(text).label);
+}
 function isPenaltyVerdict(value){
  // A failed compilation never reaches judging, regardless of display mode.
  if(isCompilationError(value))return false;
@@ -118,4 +123,4 @@ function verdictRefreshInterval(postedAt,now,[early,active,late]=[3000,5000,1000
 function verdictRefreshUrl(url,now){
  return url+(url.includes('?')?'&':'?')+'ojhelper_refresh='+now;
 }
-if(typeof module!=='undefined')module.exports={isFinalVerdict,matchesSubmission,languageSignature,readVerdict,readChecker,contestVerdict,contestReport,isCompilationError,isPenaltyVerdict,verdictRefreshInterval,verdictRefreshUrl};
+if(typeof module!=='undefined')module.exports={isFinalVerdict,matchesSubmission,languageSignature,readVerdict,readChecker,contestVerdict,contestReport,isCompilationError,shouldReadChecker,isPenaltyVerdict,verdictRefreshInterval,verdictRefreshUrl};
