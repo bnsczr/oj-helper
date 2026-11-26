@@ -79,9 +79,9 @@ test('牛客无法加载的网页会主动刷新，30 秒后向调用方报告�
  assert.equal(reloads,2);
 });
 
-test('牛客发布包同时包含 Chromium 和 Firefox 的全部读取器，版本统一 2.0.1',()=>{
+test('牛客发布包同时包含 Chromium 和 Firefox 的全部读取器，版本统一 2.0.2',()=>{
  const manifest=require('./extension/manifest.json'),pkg=require('./package.json'),lock=require('./package-lock.json');
- assert.equal(manifest.version,'2.0.1');assert.equal(pkg.version,'2.0.1');assert.equal(lock.packages[''].version,'2.0.1');
+ assert.equal(manifest.version,'2.0.2');assert.equal(pkg.version,'2.0.2');assert.equal(lock.packages[''].version,'2.0.2');
  assert.ok(manifest.host_permissions.includes('https://ac.nowcoder.com/*'));
  for(const item of manifest.content_scripts)assert.ok(item.matches.includes('https://ac.nowcoder.com/*'));
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'nowcoder-firefox-'));

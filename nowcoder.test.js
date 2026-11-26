@@ -87,13 +87,14 @@ test('牛客赛时恢复按本场时间边界过滤，写回牛客配置且不�
   updatePreferences({defaultProblem:'1A'},f.stateFile);
   await createNowcoderFiles({action:'nowcoder-create-dashboard',directory:f.directory,url,problems:[problem]},f.stateFile,{importId:'recover',startedAt});
   await recoverContestSubmissions({oj:'nowcoder',importId:'recover',session:{startedAt,endsAt:startedAt+5*3600000,participant:'nowcoder:7:142560',submissions:[
-   {id:'101',index:'A',submittedAt:startedAt+60000,state:'final',verdict:'Wrong answer'},
-   {id:'102',index:'A',submittedAt:startedAt+120000,state:'final',verdict:'Accepted'},
+   {id:'101',index:'A',submittedAt:startedAt+60000,state:'final',verdict:'Wrong answer',language:'C++(g++ 13)'},
+   {id:'102',index:'A',submittedAt:startedAt+120000,state:'final',verdict:'Accepted',language:'C++(g++ 13)'},
    {id:'103',index:'A',submittedAt:startedAt+180000,state:'final',verdict:'Wrong answer'}
   ]}},f.stateFile);
   const state=readPreferences(f.stateFile);assert.equal(state.defaultProblem,'1A');assert.equal(state.contestBoard,undefined);
   assert.equal(state.nowcoder.contestBoard.problems[0].tries,2);assert.equal(state.nowcoder.contestBoard.problems[0].penaltyMinutes,22);
   assert.equal(state.submissionHistory.length,3);assert.equal(state.submissionHistory[0].problem,'Nowcoder 142560A');
+  assert.equal(state.submissionHistory[1].language,'C++(g++ 13)');assert.equal(state.submissionHistory[1].sourceKind,'contest');
  }finally{f.cleanup();}
 });
 

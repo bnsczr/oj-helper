@@ -125,9 +125,10 @@ function newContestBoard(dashboard,problems,importId,previous,sessionHint){
  };
 }
 function submissionStatusContext(state,spec){
+ const profile=profileFor(state,spec.oj);
  return {
   oj:spec.oj,version:state.submissionHistoryVersion||0,
-  boardId:profileFor(state,spec.oj).contestBoard?.id,
+  boardId:profile.contestBoard?.id,sourceKind:profile.lastAddition?.kind||(profile.contestBoard?'contest':undefined),
   target:spec.oj==='nowcoder'?spec.url:spec.oj==='qoj'?(spec.contest?spec.url:spec.problem):cfProblemKey(spec)
  };
 }
@@ -205,11 +206,11 @@ async function recoverContestSubmissions({oj,importId,session},file=preferencesF
   for(const run of submissions){
    const target=targets.get(run?.index),id=String(run?.id);
    if(!target||!/^[1-9]\d*$/.test(id)||!inContestSession(board,run)||typeof run.verdict!=='string'||!['pending','final','unknown'].includes(run.state))throw Error('赛时提交记录无效。');
-   const {submittedAt,state:runState,verdict,time,memory,score}=run;
+   const {submittedAt,state:runState,verdict,time,memory,score,language}=run;
    const local=entries.get(id);
    if(local?.state==='final'&&runState==='pending'&&!/^pretests? passed\b/i.test(local.rawVerdict??local.verdict))continue;
    const problem=(oj==='nowcoder'?'Nowcoder ':board.section==='gym'?'Gym ':'')+board.contest+run.index;
-   entries.set(id,{id,target,boardId:board.id,submittedAt,problem,file:local?.file,state:runState,verdict,time,memory,score,
+   entries.set(id,{id,target,boardId:board.id,sourceKind:'contest',submittedAt,problem,file:local?.file,state:runState,verdict,time,memory,score,language:language||local?.language,
     solved:runState==='final'&&contestReport(verdict).label==='CORRECT',
     ...(runState==='pending'?{deadline:local?.deadline??endsAt+600000,monitorPid:local?.monitorPid}:{})});
   }
@@ -250,7 +251,7 @@ async function recordSubmission(context,id,result,file=preferencesFile){
   const state=readPreferences(file),board=profileFor(state,context.oj).contestBoard,patch={};
   const active=(state.submissionHistoryVersion||0)===context.version&&ojModeFor(state).id===context.oj;
   const currentBoard=context.boardId&&board?.id===context.boardId;
-  const entry=result&&{...result,boardId:context.boardId};
+  const entry=result&&{...result,boardId:context.boardId,...(context.sourceKind?{sourceKind:context.sourceKind}:{})};
   if(entry)entry.target=context.target;
   if(entry&&currentBoard&&board.session){
    if(!board.problems.some(problem=>problem.target===context.target)||!inContestSession(board,entry))delete entry.boardId;

@@ -187,20 +187,21 @@ test('等待结果的题目蓝色 pending，提交记录灰色 pending 或 UNKNO
  assert.match(output,/\x1b\[30;48;2;240;190;190m +A +\x1b\[0m/);
  assert.match(output,/\x1b\[97;44m +pending 1 try +\x1b\[0m/);
  assert.match(output,/\x1b\[30;102m +2 tries +\x1b\[0m/);
- assert.match(output,/#103.*\x1b\[90mpending\x1b\[0m/);
- assert.match(output,/#102.*\x1b\[90mUNKNOW\x1b\[0m/);
- assert.match(output,/#101.*\x1b\[32mCORRECT\x1b\[0m/);
+ assert.match(output,/\x1b\[90mpending\x1b\[0m/);
+ assert.match(output,/\x1b\[90mUNKNOW\x1b\[0m/);
+ assert.match(output,/\x1b\[32mCORRECT\x1b\[0m/);
 });
 
-test('普通模式保留评测原文和颜色，不换行空格不会挤偏耗时列',()=>{
+test('普通模式四列保留评测原文及颜色，语言列按显示宽度对齐',()=>{
  let output='';
  showSubmissionStatus({site:{id:'cf',name:'Codeforces'},contest:false,history:[
-  {id:'102',verdict:'Accepted',time:'140\u00a0ms',memory:'47000 KB'},
-  {id:'101',verdict:'Wrong answer on test 2',time:'781 ms',memory:'31300 KB'}
+  {id:'102',problem:'42A',language:'GNU\u00a0G++23',verdict:'Accepted',time:'140\u00a0ms',memory:'47000 KB',submittedAt:Date.parse('2026-11-11T09:23:00+08:00')},
+  {id:'101',problem:'42B',language:'Python 3',verdict:'Wrong answer on test 2',time:'781 ms',memory:'31300 KB',submittedAt:Date.parse('2026-11-11T09:21:00+08:00')}
  ]},{output:{isTTY:true,columns:120,write:value=>{output+=value;}},env:{}});
- assert.match(output,/#102.*\x1b\[32mAccepted\x1b\[0m.*140 ms/);
- assert.match(output,/#101.*\x1b\[31mWrong answer on test 2\x1b\[0m.*781 ms/);
- const rows=output.replace(/\x1b\[\d+m/g,'').split('\n').filter(line=>line.startsWith('#'));
+ assert.match(output,/42A.*GNU G\+\+23.*\x1b\[32mAccepted\x1b\[0m/);
+ assert.match(output,/42B.*Python 3.*\x1b\[31mWrong answer on test 2\x1b\[0m/);
+ assert.doesNotMatch(output,/提交编号|文件|耗时|内存|140 ms|781 ms|47000 KB/);
+ const rows=output.replace(/\x1b\[\d+m/g,'').split('\n').filter(line=>line.startsWith('2026-'));
  const separators=row=>Array.from(row.matchAll(/\|/g),match=>match.index);
  assert.deepEqual(separators(rows[0]),separators(rows[1]));
 });
@@ -212,7 +213,7 @@ test('CF 与 QOJ 的已有编译错误记录切换到比赛模式显示黄色 CO
    let output='';
    showSubmissionStatus({site,contest,history},{output:{isTTY:true,columns:120,write:value=>output+=value},env:{}});
    assert.ok(output.includes('\x1b[33m'+(contest?'COMPILATION-ERROR':history[0].rawVerdict)+'\x1b[0m'));
-   assert.doesNotMatch(output,/UNKNOW-ERROR/);assert.match(output,/#101/);
+   assert.doesNotMatch(output,/UNKNOW-ERROR/);assert.match(output,/时间 +\| +题号 +\| +语言 +\| +结果/);
   }
  }
 });
@@ -242,10 +243,68 @@ test('快捷键计时的逐题栏显示过题时间与总罚时，历史按所�
  showSubmissionStatus(data,terminal);
  assert.match(output,/│ +罚时 +│ +A +│/);
  assert.match(output,/│ +81 +│ +23 +│ +38 +│ +│/);
- assert.match(output,/提交编号 +\| +提交时间 +\| +题号 +\| +文件 +\| +评测结果 +\| +耗时 +\| +内存/);
- assert.match(output,/#102.*\+00:23:07.*42A/);
- assert.match(output,/#101.*2026-11-11 08:59.*41A/);
- assert.match(output,/#100.*时间未知/);
+ assert.match(output,/时间 +\| +题号 +\| +语言 +\| +结果/);
+ assert.match(output,/\+00:23:07 +\| +A +\|/);
+ assert.match(output,/2026-11-11 08:59.*41A/);
+ assert.match(output,/时间未知.*41A/);
+ assert.doesNotMatch(output,/Codeforces|42A|#102|#101|#100/);
  output='';showSubmissionStatus({...data,board:undefined},terminal);
- assert.match(output,/#102.*2026-11-11 09:23.*42A/);
+ assert.match(output,/2026-11-11 09:23.*42A/);
+});
+
+test('三站 Dashboard 队列用本场相对时间和对应题号颜色，只有第四列随模式变化',()=>{
+ const start=Date.parse('2026-11-26T09:00:00+08:00'),color='30;48;2;240;180;80';
+ for(const site of [{id:'cf',name:'Codeforces'},{id:'qoj',name:'QOJ'},{id:'nowcoder',name:'Nowcoder'}]){
+  const target=site.id==='cf'?'42A':site.id==='qoj'?'https://qoj.ac/contest/42/problem/123':'https://ac.nowcoder.com/acm/contest/42/A';
+  const label=site.id==='cf'?'42A':site.id==='qoj'?'QOJ #123 / 比赛 42':'Nowcoder 42A';
+  const data={site,addition:{kind:'contest'},board:{id:'board',contest:'42',startedAt:start,problems:[{index:'A',target,headerColor:color,tries:1,solved:false}]},history:[
+   {id:'101',sourceKind:'contest',boardId:'board',target,problem:label,file:'A.cpp',submittedAt:start+125000,language:'C++23',verdict:'Wrong answer on test 2',time:'31 ms',memory:'0 KB',score:'75'}
+  ]};
+  const rows=[];
+  for(const contest of [false,true,false]){
+   let output='';showSubmissionStatus({...data,contest},{output:{isTTY:true,columns:120,write:value=>output+=value},env:{}});
+   const row=output.split('\n').find(line=>line.startsWith('+00:02:05'));
+   assert.ok(row);assert.ok(row.includes('\x1b['+color+'m A \x1b[0m'));
+   assert.ok(output.split('\x1b['+color+'m').length>=3,'题号底色与上方题目栏相同');
+   const cells=row.split(/  \|  /);assert.equal(cells.length,4);rows.push(cells);
+   assert.equal(cells[2].trim(),'C++23');assert.match(cells[3],contest?/WRONG-ANSWER/:/Wrong answer on test 2/);
+   assert.doesNotMatch(output,/Codeforces|QOJ|Nowcoder|42A|123|#101|A\.cpp|31 ms|0 KB|分数/);
+   assert.match(output.split('\n').at(-2),/^当前用时 \d+:\d\d:\d\d$/);
+  }
+  assert.deepEqual(rows[0].slice(0,3),rows[1].slice(0,3));assert.deepEqual(rows[0],rows[2]);
+ }
+});
+
+test('题目页导入后保持实际时间和完整题号，contest 只改变第四列',()=>{
+ const start=Date.parse('2026-11-26T09:00:00+08:00');
+ for(const [site,label,target] of [
+  [{id:'cf',name:'Codeforces'},'Gym 106725A','https://codeforces.com/gym/106725/problem/A'],
+  [{id:'qoj',name:'QOJ'},'QOJ #123 / 比赛 42','https://qoj.ac/contest/42/problem/123'],
+  [{id:'nowcoder',name:'Nowcoder'},'Nowcoder 42A','https://ac.nowcoder.com/acm/contest/42/A']
+ ]){
+  const board={id:'old-board',contest:'42',startedAt:start,problems:[{index:'A',target,tries:0,solved:false,headerColor:'97;44'}]};
+  const data={site,addition:{kind:'problem'},board,history:[{id:'101',boardId:board.id,sourceKind:'problem',target,problem:label,submittedAt:start+125000,language:'C++23',verdict:'Wrong answer on test 2'}]};
+  const rows=[];
+  for(const contest of [false,true]){
+   let output='';showSubmissionStatus({...data,contest},{output:{isTTY:true,columns:120,write:value=>output+=value},env:{}});
+   const row=output.split('\n').find(line=>line.startsWith('2026-11-26 09:02'));
+   assert.ok(row);const cells=row.split(/  \|  /);assert.equal(cells.length,4);rows.push(cells);
+   assert.equal(cells[1].trim(),label);assert.equal(cells[2].trim(),'C++23');assert.doesNotMatch(cells[1],/\x1b/);
+   assert.match(cells[3],contest?/WRONG-ANSWER/:/Wrong answer on test 2/);
+  }
+  assert.deepEqual(rows[0].slice(0,3),rows[1].slice(0,3));
+ }
+});
+
+test('本场之外和题目页的记录不误用同名字母或本场颜色，旧记录没有语言时显示横线',()=>{
+ const start=Date.parse('2026-11-26T09:00:00+08:00'),data={site:{id:'cf',name:'Codeforces'},contest:false,addition:{kind:'contest'},
+  board:{id:'new',contest:'42',startedAt:start,problems:[{index:'A',target:'42A',tries:0,solved:false,headerColor:'97;44'}]},history:[
+   {id:'103',boardId:'prior',target:'41A',problem:'41A',language:'Python 3',submittedAt:start+1000,verdict:'Accepted'},
+   {id:'102',boardId:'new',sourceKind:'problem',target:'42A',problem:'42A',submittedAt:start+2000,verdict:'Accepted'}
+  ]};
+ let output='';showSubmissionStatus(data,{output:{isTTY:true,columns:120,write:value=>output+=value},env:{}});
+ const rows=output.split('\n').filter(line=>line.startsWith('2026-11-26'));
+ assert.equal(rows.length,2);assert.equal(rows[0].split(/  \|  /)[1].trim(),'41A');assert.equal(rows[1].split(/  \|  /)[1].trim(),'42A');
+ assert.equal(rows[1].split(/  \|  /)[2].trim(),'-');
+ assert.ok(rows.every(row=>!row.split(/  \|  /)[1].includes('\x1b')));
 });

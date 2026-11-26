@@ -113,37 +113,47 @@ function submissionTime(entry,board){
  }
  return submissionDateFormat.format(entry.submittedAt);
 }
-function showSubmissionStatus({board,history,site,contest},{output=process.stdout,env=process.env}={}){
+function statusBoardProblem(entry,board,site){
+ if(!board||entry.sourceKind==='problem'||entry.boardId&&entry.boardId!==board.id)return null;
+ return board.problems.find(problem=>{
+  if(entry.target)return problem.target===entry.target;
+  if(site.id==='qoj'){
+   const id=/\/problem\/([1-9]\d*)\/?$/.exec(problem.target||'')?.[1]||problem.target;
+   return entry.problem===problemLabel({oj:'qoj',problem:id,contest:board.contest});
+  }
+  return entry.problem===problemLabel({oj:site.id,section:board.section,contest:board.contest,problem:problem.index});
+ })||null;
+}
+function showSubmissionStatus({board,history,site,contest,addition},{output=process.stdout,env=process.env}={}){
  const tint=terminalTint(output,env),lines=[];
+ const dashboard=addition?.kind==='contest'||!addition&&!!board;
+ const activeBoard=dashboard?board:undefined;
  if(board){
   const solved=board.problems.filter(problem=>problem.solved).length;
-  lines.push('── '+(board.section==='gym'?'Gym':site.name)+' '+board.contest+' · 过题 '+solved+'/'+board.problems.length+' ──');
+  lines.push('── 过题 '+solved+'/'+board.problems.length+' ──');
   lines.push(...contestBoardLines(board,tint,output.isTTY?output.columns||Infinity:Infinity));
  }
- lines.push('── '+site.name+' · 最近 10 次提交 ──');
- const headers=['提交编号','提交时间','题号','文件','评测结果'];
- const showScore=!contest&&history.some(entry=>entry.score!=null&&entry.score!=='');
- if(!contest)headers.push('耗时','内存');
- if(showScore)headers.push('分数');
+ lines.push('── 最近 10 次提交 ──');
+ const headers=['时间','题号','语言','结果'];
  if(!history.length)lines.push('暂无提交结果。');
  const rows=history.map(entry=>{
   const savedVerdict=entry.rawVerdict||entry.verdict;
   const report=entry.state==='pending'?{label:'pending',color:90}:entry.state==='unknown'?{label:'UNKNOW',color:90}:
    contestReport(savedVerdict,{qoj:site.id==='qoj'});
   const verdict=contest||entry.state==='pending'||entry.state==='unknown'?report.label:savedVerdict;
-  const fields=['#'+entry.id,submissionTime(entry,board),entry.problem,entry.file,verdict];
-  if(!contest)fields.push(entry.time,entry.memory);
-  if(showScore)fields.push(entry.score);
-  return {fields:fields.map(value=>clean(value==null||value===''?'-':value).replace(/\s/g,' ')),color:report.color};
+  const problem=statusBoardProblem(entry,activeBoard,site);
+  const color=problem&&(problem.headerColor||problemHeaderColors[activeBoard.problems.indexOf(problem)%problemHeaderColors.length]);
+  const fields=[submissionTime(entry,problem?activeBoard:undefined),problem?' '+problem.index+' ':entry.problem,entry.language,verdict];
+  return {fields:fields.map(value=>clean(value==null||value===''?'-':value).replace(/\s/g,' ')),color:report.color,problemColor:color};
  });
  if(rows.length){
   const widths=headers.map((header,index)=>Math.max(lineWidth(header),...rows.map(row=>lineWidth(row.fields[index]))));
-  const rowText=(fields,color)=>fields.map((value,index)=>{
-   const text=index===4?tint(value,color):value;
+  const rowText=(fields,color,problemColor)=>fields.map((value,index)=>{
+   const text=index===3?tint(value,color):index===1&&problemColor?tint(value,problemColor):value;
    return index===fields.length-1?text:text+' '.repeat(widths[index]-lineWidth(value));
   }).join('  |  ');
   lines.push(rowText(headers));
-  for(const {fields,color} of rows)lines.push(rowText(fields,color));
+  for(const {fields,color,problemColor} of rows)lines.push(rowText(fields,color,problemColor));
  }
  if(Number.isSafeInteger(board?.startedAt)&&board.startedAt>0)lines.push('当前用时 '+formatElapsed(Date.now()-board.startedAt));
  output.write(lines.join('\n')+'\n');

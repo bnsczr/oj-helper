@@ -22,7 +22,7 @@ test('Codeforces Dashboard 识别当前 VP 倒计时，并跳过练习',()=>{
 test('Codeforces 虚拟场按网页计时定位，翻页并排除练习、旧 VP 和其他账号',async()=>{
  const startedAt=1780000000000,durationSeconds=7200,calls=[];
  const run=(id,delta,participantType='VIRTUAL',start=startedAt,handle='Tester')=>({
-  id,contestId:42,creationTimeSeconds:(startedAt+delta*1000)/1000,problem:{index:'A'},
+  id,contestId:42,creationTimeSeconds:(startedAt+delta*1000)/1000,problem:{index:'A'},programmingLanguage:'GNU C++23',
   author:{participantType,startTimeSeconds:start/1000,members:[{handle}]},verdict:'WRONG_ANSWER',passedTestCount:2
  });
  const first=Array.from({length:1000},(_,i)=>run(1100-i,2000-i));
@@ -42,6 +42,7 @@ test('Codeforces 虚拟场按网页计时定位，翻页并排除练习、旧 VP
  assert.equal(board.submissions.length,999);
  assert.equal(board.submissions.find(entry=>entry.id===99).state,'pending');
  assert.equal(board.submissions.find(entry=>entry.id===100).verdict,'Wrong answer on test 3');
+ assert.equal(board.submissions.find(entry=>entry.id===100).language,'GNU C++23');
  assert.equal(calls[2].searchParams.get('from'),'1001');
  assert.equal(calls[1].searchParams.get('handle'),'Tester');
 });

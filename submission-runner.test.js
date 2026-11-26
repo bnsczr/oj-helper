@@ -40,7 +40,7 @@ async function workerFixture(run,{timeout,verdictMode}={}){
 
 test('前台在 pending 前退出，切换模式后后台仍保存同一条提交的最终 AC',()=>workerFixture(async({child,request,read,exit,stateFile})=>{
  assert.equal((await request('job')).source,'int main(){}');
- await request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
+ await request('result',{message:'使用编译器：GNU G++23 14.2。正在提交。',phase:'submitting'});
  assert.deepEqual(read().submissionHistory,[]);
  assert.equal(read().contestBoard.problems[0].tries,0);
  child.disconnect();
@@ -50,6 +50,8 @@ test('前台在 pending 前退出，切换模式后后台仍保存同一条提�
  assert.equal(pending.contestBoard.problems[0].pending,true);
  assert.equal(pending.contestBoard.problems[0].tries,1);
  assert.equal(pending.submissionHistory[0].submittedAt,submittedAt);
+ assert.equal(pending.submissionHistory[0].language,'GNU G++23 14.2');
+ assert.equal(pending.submissionHistory[0].sourceKind,'contest');
  await selectVerdictMode('normal',stateFile);
  assert.deepEqual(read().submissionHistory,pending.submissionHistory);
  await request('result',{message:'提交 101：CORRECT',rawVerdict:'Accepted',measurements:{time:'31 ms',memory:'0 KB'},final:true,ok:true});
@@ -59,6 +61,7 @@ test('前台在 pending 前退出，切换模式后后台仍保存同一条提�
  assert.equal(final.submissionHistory[0].rawVerdict,'Accepted');
  assert.equal(final.submissionHistory[0].time,'31 ms');assert.equal(final.submissionHistory[0].memory,'0 KB');
  assert.equal(final.submissionHistory[0].submittedAt,submittedAt);
+ assert.equal(final.submissionHistory[0].language,'GNU G++23 14.2');
  assert.equal(final.contestBoard.problems[0].solved,true);
  assert.equal(final.contestBoard.problems[0].pending,false);
  assert.equal(final.contestBoard.problems[0].tries,1);
@@ -70,6 +73,7 @@ test('已提交但无法取得结果，超时存为 UNKNOW 且只计一次 try',
  await until(()=>read().submissionHistory?.[0]?.state==='pending');
  await exit();
  const state=read();assert.equal(state.submissionHistory[0].state,'unknown');assert.equal(state.submissionHistory[0].verdict,'UNKNOW');
+ assert.equal(state.submissionHistory[0].language,'GNU G++23');
  assert.equal(state.contestBoard.problems[0].tries,1);assert.equal(state.contestBoard.problems[0].pending,false);
 },{timeout:350}));
 

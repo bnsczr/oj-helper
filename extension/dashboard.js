@@ -72,7 +72,7 @@ async function readCfContestSubmissions(dashboard,clock,indices){
     if(exactVirtualStart!==undefined&&exactVirtualStart!==start)throw Error('找到多个虚拟场次，未混合提交记录。');
     exactVirtualStart=start;
    }
-   submissions.set(run.id,{id:run.id,index,submittedAt,...cfRecoveredVerdict(run),
+   submissions.set(run.id,{id:run.id,index,submittedAt,language:run.programmingLanguage,...cfRecoveredVerdict(run),
     time:Number.isSafeInteger(run.timeConsumedMillis)?run.timeConsumedMillis+' ms':undefined,
     memory:Number.isSafeInteger(run.memoryConsumedBytes)?Math.floor(run.memoryConsumedBytes/1024)+' KB':undefined,
     score:Number.isFinite(run.points)?String(run.points):undefined});

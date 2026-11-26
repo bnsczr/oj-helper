@@ -53,8 +53,8 @@ test('submit status 按当前模式显示同一份提交历史，clear 清除提
    {index:'A',tries:2,solved:true},{index:'B',tries:1,solved:false},{index:'C',tries:0,solved:false}
   ]}},stateFile);
   const submissionHistory=[
-   {id:'103',problem:'42A',file:'A.cpp',verdict:'Accepted'},
-   {id:'102',problem:'42B',file:'B.cpp',verdict:'WRONG-ANSWER',rawVerdict:'Wrong answer on test 9',time:'62 ms',memory:'100 KB'},
+   {id:'103',problem:'42A',file:'A.cpp',language:'GNU G++23',verdict:'Accepted'},
+   {id:'102',problem:'42B',file:'B.cpp',language:'Python 3',verdict:'WRONG-ANSWER',rawVerdict:'Wrong answer on test 9',time:'62 ms',memory:'100 KB'},
    {id:'101',problem:'42B',file:'B.cpp',verdict:'TIME-LIMIT'}
   ];
   updatePreferences({submissionHistory},stateFile);
@@ -64,14 +64,16 @@ test('submit status 按当前模式显示同一份提交历史，clear 清除提
   assert.match(status.stdout,/过题 1\/3/);
   const boardPattern=/│ +A +│ +B +│ +C +│\r?\n├.*\r?\n│ +2 tries +│ +1 try +│ +│/;
   assert.match(status.stdout,boardPattern);
-  assert.match(status.stdout,/#103.*42A.*CORRECT[\s\S]*#102.*42B.*WRONG-ANSWER/);
+  assert.match(status.stdout,/\| +A +\| +GNU G\+\+23 +\| +CORRECT[\s\S]*\| +B +\| +Python 3 +\| +WRONG-ANSWER/);
+  assert.doesNotMatch(status.stdout,/Codeforces|42A|42B|#103|A\.cpp|B\.cpp/);
   assert.doesNotMatch(status.stdout,/test 9|耗时|62 ms|100 KB/);
   assert.equal(run('mode.js',['normal']).status,0);
   const normal=run('cli.js',['status']);
   assert.equal(normal.status,0,normal.stderr);
   assert.match(normal.stdout,boardPattern);
-  assert.match(normal.stdout,/#103.*42A.*Accepted[\s\S]*#102.*42B.*Wrong answer on test 9.*62 ms.*100 KB/);
-  assert.match(normal.stdout,/#101.*TIME-LIMIT.*\| +- +\| +-/);
+  assert.match(normal.stdout,/\| +A +\| +GNU G\+\+23 +\| +Accepted[\s\S]*\| +B +\| +Python 3 +\| +Wrong answer on test 9/);
+  assert.match(normal.stdout,/\| +B +\| +- +\| +TIME-LIMIT/);
+  assert.doesNotMatch(normal.stdout,/62 ms|100 KB/);
   assert.equal(run('mode.js',['contest']).status,0);
   assert.equal(run('cli.js',['status']).stdout,status.stdout);
   assert.deepEqual(readPreferences(stateFile).submissionHistory,submissionHistory);
@@ -107,6 +109,27 @@ test('submit clear 从 QOJ 比赛模式重置两站，保留配对和源码，�
   assert.deepEqual(readPreferences(stateFile),{submissionHistoryVersion:pending.version+1});
   assert.equal(fs.readFileSync(pair,'utf8'),'paired-fixture');
   assert.equal(fs.readFileSync(source,'utf8'),'int main(){}');
+ }finally{cleanup();}
+});
+
+test('题目页的提交来源和语言被保存，CLI 切换 contest 只改变结果列',async()=>{
+ const {directory,stateFile,cleanup}=fixture();
+ try{
+  const startedAt=Date.now()-60000,board={id:'previous-dashboard',contest:'42',startedAt,colorVersion:3,problems:[{index:'A',target:'42A',headerColor:'97;44',tries:0,solved:false}]};
+  updatePreferences({contestBoard:board,lastAddition:{kind:'problem',contest:'42',directory}},stateFile);
+  const context=submissionStatusContext(readPreferences(stateFile),{oj:'cf',contest:'42',problem:'A'});
+  assert.equal(context.sourceKind,'problem');
+  await recordSubmission(context,'101',{id:'101',submittedAt:startedAt+1000,problem:'42A',language:'GNU G++23',verdict:'Wrong answer on test 2',state:'final'},stateFile);
+  const history=readPreferences(stateFile).submissionHistory;
+  assert.equal(history[0].language,'GNU G++23');assert.equal(history[0].sourceKind,'problem');
+  const run=installFixture(directory),normal=run('cli.js',['status']);assert.equal(normal.status,0,normal.stderr);
+  assert.equal(run('mode.js',['contest']).status,0);
+  const contest=run('cli.js',['status']);assert.equal(contest.status,0,contest.stderr);
+  const row=output=>output.split(/\r?\n/).find(line=>/^\d{4}-\d\d-\d\d /.test(line)).split(/  \|  /);
+  assert.deepEqual(row(normal.stdout).slice(0,3),row(contest.stdout).slice(0,3));
+  assert.equal(row(normal.stdout)[1].trim(),'42A');assert.equal(row(normal.stdout)[2].trim(),'GNU G++23');
+  assert.equal(row(normal.stdout)[3],'Wrong answer on test 2');assert.equal(row(contest.stdout)[3],'WRONG-ANSWER');
+  assert.deepEqual(readPreferences(stateFile).submissionHistory,history);
  }finally{cleanup();}
 });
 

@@ -22,14 +22,14 @@ function retire(server){
 async function startSubmission({job,context,secret,token,stateFile=preferencesFile,port=DEFAULT_BRIDGE_PORT,timeout=600000},emit){
  const receipt=new AbortController();
  const deadline=Date.now()+timeout;
- let received=false,posting=false,interrupted=false,closed=false,finalizing=false,id,timer,reminder,postedAt,submittedAt,judgedSummary;
+ let received=false,posting=false,interrupted=false,closed=false,finalizing=false,id,timer,reminder,postedAt,submittedAt,judgedSummary,language=job.language;
  let records=Promise.resolve(),independentTracking=false,released;
  const releaseSlot=()=>released??=retire(server);
  const save=result=>{
   records=records.then(()=>recordSubmission(context,result.id,result,stateFile))
    .catch(error=>emit({type:'notice',message:'提交记录保存失败：'+error.message}));
  };
- const submission=()=>({id,submittedAt,problem:problemLabel(job),file:job.fileName});
+ const submission=()=>({id,submittedAt,problem:problemLabel(job),file:job.fileName,language});
  const entry=state=>({...submission(),state,verdict:state==='pending'?'pending':'UNKNOW',monitorPid:process.pid,deadline});
  const saveVerdict=(result,{rawVerdict,measurements})=>{
   id=result.id;
@@ -66,6 +66,8 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
   onEvent:event=>{
    if(finalizing||closed)return;
    clearTimeout(reminder);
+   const compiler=/^使用(?: QOJ )?编译器[：:]\s*(.+?)。正在提交。$/.exec(event.message);
+   if(compiler)language=compiler[1];
    const number=readSubmissionId(event.message)||(/^[1-9]\d*$/.test(String(event.submissionId))?String(event.submissionId):undefined);
    if(Number.isSafeInteger(event.submittedAt)&&event.submittedAt>0&&event.submittedAt<=Date.now())submittedAt=event.submittedAt;
    if(number&&number!==id){

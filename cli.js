@@ -76,7 +76,8 @@ async function main(){
  if(args[0]==='status'){
   if(args.length!==1)throw Error('用法：submit status');
   const state=await refreshSubmissionStatus(),site=requireAvailableOj(state);
-  showSubmissionStatus({site,contest:verdictModeFor(state)==='contest',board:profileFor(state,site.id).contestBoard,history:state.submissionHistory||[]});
+  const profile=profileFor(state,site.id);
+  showSubmissionStatus({site,contest:verdictModeFor(state)==='contest',board:profile.contestBoard,addition:profile.lastAddition,history:state.submissionHistory||[]});
   return;
  }
  if(args[0]==='clear()'||args[0]==='clear'){
