@@ -132,7 +132,11 @@ function submissionStatusContext(state,spec){
   target:spec.oj==='nowcoder'?spec.url:spec.oj==='qoj'?(spec.contest?spec.url:spec.problem):cfProblemKey(spec)
  };
 }
+function submissionErrorEntry(submission){
+ return {...submission,id:submission.id??'local-'+randomUUID(),state:'submit-error',verdict:'Submit Error'};
+}
 function recordContestAttempt(board,target,id,result){
+ if(result?.state==='submit-error'&&!/^[1-9]\d*$/.test(id))return false;
  const problem=board.problems.find(item=>item.target===target);
  if(!problem||result?.submittedAt<board.startedAt)return false;
  if(problem.solved&&(!problem.solvedRunId||Number(id)>Number(problem.solvedRunId)||id===problem.solvedRunId&&!result?.solved))return false;
@@ -208,6 +212,7 @@ async function recoverContestSubmissions({oj,importId,session},file=preferencesF
    if(!target||!/^[1-9]\d*$/.test(id)||!inContestSession(board,run)||typeof run.verdict!=='string'||!['pending','final','unknown'].includes(run.state))throw Error('赛时提交记录无效。');
    const {submittedAt,state:runState,verdict,time,memory,score,language}=run;
    const local=entries.get(id);
+   if(local?.state==='submit-error')continue;
    if(local?.state==='final'&&runState==='pending'&&!/^pretests? passed\b/i.test(local.rawVerdict??local.verdict))continue;
    const problem=(oj==='nowcoder'?'Nowcoder ':board.section==='gym'?'Gym ':'')+board.contest+run.index;
    entries.set(id,{id,target,boardId:board.id,sourceKind:'contest',submittedAt,problem,file:local?.file,state:runState,verdict,time,memory,score,language:language||local?.language,
@@ -271,7 +276,7 @@ async function recordSubmission(context,id,result,file=preferencesFile){
     replayContestSubmissions(board);
     Object.assign(patch,profilePatch(state,{contestBoard:board},context.oj));
     if(active)patch.submissionHistory=contestRecent(board);
-   }else if(active&&Date.now()<board.session.endsAt)delete patch.submissionHistory;
+   }else if(active&&entry?.state!=='submit-error'&&Date.now()<board.session.endsAt)delete patch.submissionHistory;
   }else if(currentBoard&&recordContestAttempt(board,context.target,id,result)){
    Object.assign(patch,profilePatch(state,{contestBoard:board},context.oj));
   }
@@ -341,4 +346,4 @@ async function resetCliState(file=preferencesFile){
 async function saveDefault(file,problem,stateFile=preferencesFile,oj){
  return withStateLock(stateFile,()=>{const state=readPreferences(stateFile),site=oj||ojModeFor(state).id;parseProblem(problem,site);const profile=profileFor(state,site);return updatePreferences(profilePatch(state,{defaultProblem:problem,fileProblems:{...profile.fileProblems,[fileKey(file)]:problem}},site),stateFile);});
 }
-module.exports={preferencesFile,parseProblem,cfProblemKey,readPreferences,updatePreferences,languageType,languageFor,fileKey,defaultFor,sequenceName,withStateLock,resetCliState,saveDefault,ojModeFor,selectOj,requireAvailableOj,profileFor,profilePatch,updateOjPreferences,verdictModeFor,selectVerdictMode,newContestBoard,submissionStatusContext,recordSubmission,refreshSubmissionStatus,recoverContestSubmissions};
+module.exports={preferencesFile,parseProblem,cfProblemKey,readPreferences,updatePreferences,languageType,languageFor,fileKey,defaultFor,sequenceName,withStateLock,resetCliState,saveDefault,ojModeFor,selectOj,requireAvailableOj,profileFor,profilePatch,updateOjPreferences,verdictModeFor,selectVerdictMode,newContestBoard,submissionStatusContext,submissionErrorEntry,recordSubmission,refreshSubmissionStatus,recoverContestSubmissions};

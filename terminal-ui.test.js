@@ -1,29 +1,38 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createSubmissionView,showSubmissionStatus}=require('./terminal-ui');
+const {createSubmissionView,showSubmissionStatus,languageLabel}=require('./terminal-ui');
 
-function capture(spec,{isTTY=false,columns=120,env={}}={}){
+function capture(spec,{isTTY=false,columns=120,env={},board,context}={}){
  const lines=[],errors=[];
  const view=createSubmissionView(spec,{
   output:{isTTY,columns,write:value=>lines.push(value)},
   error:{write:value=>errors.push(value)},
-  env
+  env,board,context
  });
  return {view,lines,errors};
 }
 
-test('正常模式兼容旧版 CF 和 QOJ 事件，保留运行信息及多行 checker',()=>{
+test('语言显示提取明确的语言标准或运行时版本',()=>{
+ for(const [original,expected] of [
+  ['GNU G++23 14.2 (64 bit, msys2)','C++23'],['GNU C++17 (64)','C++17'],['C++ 20','C++20'],
+  ['C++(g++ 13)','C++'],['C++（clang++18）','C++'],['GNU GCC C11 5.1.0','C11'],
+  ['PyPy 3.10 (7.3.15, 64bit)','Python3.10'],['Python 3','Python3'],['OpenJDK 21','Java21'],['Rust 1.89.0','Rust1.89.0'],
+  ['JavaScript','JavaScript'],[undefined,'-']
+ ])assert.equal(languageLabel(original),expected);
+});
+
+test('正常模式兼容旧版 CF 和 QOJ 事件，输出四列结果及多行 checker',()=>{
  const cf=capture({contest:'2278',problem:'F',language:'GNU G++23'});
  cf.view.event({message:'使用编译器：GNU G++23 14.2。正在提交。'});
  cf.view.event({message:'提交 101：Wrong answer on test 9 | 62 ms | 100 KB | 最后测试点 checker：expected A | B\nfound C',final:true,ok:true});
- assert.match(cf.lines.join(''),/Run ID #101.*题号 2278F.*结果 Wrong answer on test 9.*内存 100 KB.*时间 62 ms.*语言 GNU G\+\+23 14\.2/);
+ assert.match(cf.lines[1],/^\d{4}-\d\d-\d\d \d\d:\d\d  \|  2278F  \|  C\+\+23  \|  Wrong answer on test 9\n$/);
  assert.equal(cf.lines.at(-1),'最后测试点 checker  expected A | B\n  found C\n');
  assert.doesNotMatch(cf.lines.join(''),/\x1b|\r/);
 
  const qoj=capture({oj:'qoj',problem:'123',language:'C++23'});
  qoj.view.event({message:'使用 QOJ 编译器：C++ 23。正在提交。'});
  qoj.view.event({message:'提交 QOJ #102：WA | 分数：75 / 100 | 12ms | 4096kb | 最后普通测试点 Test #25 checker：无法得知结果',final:true,ok:true});
- assert.match(qoj.lines.join(''),/Run ID #102.*题号 QOJ #123.*结果 WA.*内存 4096kb.*时间 12ms.*语言 C\+\+ 23.*分数 75 \/ 100/);
+ assert.match(qoj.lines[1],/^\d{4}-\d\d-\d\d \d\d:\d\d  \|  QOJ #123  \|  C\+\+23  \|  WA\n$/);
  assert.equal(qoj.lines.at(-1),'最后普通测试点 Test #25 checker  无法得知结果\n');
 });
 
@@ -33,9 +42,9 @@ test('比赛模式在终端覆盖评测进度且不显示测试详情',()=>{
  view.event({message:'提交编号：101（已核对账号、题号、编译器及新编号）。'});
  view.event({message:'评测：Running on test 9'});
  view.event({message:'提交 101：Wrong answer on test 9 | 62 ms | 100 KB | 最后测试点 checker：expected A',final:true,ok:true});
- assert.equal(lines.filter(line=>line.includes('Pending')).length,1);
+ assert.equal(lines.filter(line=>line.includes('pending')).length,1);
  assert.ok(lines.includes('\r\x1b[2K'));
- assert.match(lines.at(-1),/Run ID #101.*结果 WRONG-ANSWER/);
+ assert.match(lines.at(-1),/2278F  \|  C\+\+23  \|  WRONG-ANSWER/);
  assert.doesNotMatch(lines.join(''),/test 9|62 ms|100 KB|checker|\x1b\[\d+m/);
  view.event({message:'等待评测超时，结果未知。',final:true,ok:false});
  assert.match(errors.join(''),/错误  等待评测超时/);
@@ -55,22 +64,32 @@ test('比赛结果按规则着色，QOJ 的复合结果整条为黄色',()=>{
  }
 });
 
-test('Pending 前的旋转符会改变，收到结果后停止动画，重定向时输出纯文本',async()=>{
- const wait=()=>new Promise(resolve=>setTimeout(resolve,260));
+const verdictCheck={message:'已查询评测状态',phase:'verdict-check'};
+const waitForRefresh=()=>new Promise(resolve=>setTimeout(resolve,90));
+
+test('收到浏览器查询回执时，状态行短暂消失后原地重现',async()=>{
  const spec={contest:'2278',problem:'F',language:'GNU G++23',verdictMode:'contest'};
- const tty=capture(spec,{isTTY:true});
- tty.view.event({message:'提交编号：101'});
- await wait();
- assert.equal(tty.lines.filter(line=>line.includes('Pending')).length,1);
- assert.equal(tty.lines.filter(line=>line.includes('\x1b[2K')).length,0);
- assert.ok(tty.lines.some(line=>/^\x1b\[9D.*\x1b\[8C$/.test(line)));
- tty.view.event({message:'提交 101：CORRECT',final:true,ok:true});
- const length=tty.lines.length;
+ const {view,lines}=capture(spec,{isTTY:true,env:{NO_COLOR:''}});
+ view.event({message:'提交编号：101'});
+ await waitForRefresh();
+ assert.equal(lines.length,1);
+ assert.match(lines[0],/  \|  pending$/);
+ view.event(verdictCheck);
+ assert.equal(lines.at(-1),'\r\x1b[2K');
+ await waitForRefresh();
+ assert.equal(lines.at(-1),lines[0]);
+ view.event(verdictCheck);
+ assert.equal(lines.at(-1),'\r\x1b[2K');
+ view.event({message:'提交 101：CORRECT',final:true,ok:true});
+ const length=lines.length;
+ view.event(verdictCheck);
  const redirected=capture(spec);
  redirected.view.event({message:'提交编号：101'});
- await wait();
- assert.equal(tty.lines.length,length);
- assert.deepEqual(redirected.lines,['Pending\n']);
+ redirected.view.event(verdictCheck);
+ await waitForRefresh();
+ assert.equal(lines.length,length);
+ assert.equal(redirected.lines.length,1);
+ assert.match(redirected.lines[0],/2278F  \|  C\+\+23  \|  pending\n$/);
 });
 
 test('填写表单和点击按钮后等待确认，核对提交编号后才开始 pending',()=>{
@@ -81,39 +100,35 @@ test('填写表单和点击按钮后等待确认，核对提交编号后才开�
   view.event({message:'已点击提交，正在读取网页上的提交记录和实时评测结果。'});
   view.event({message:'pending'});
   view.event({message:'评测：Running on test 1'});
-  assert.deepEqual(lines,['Connecting\n','Submitting\n']);
+  assert.equal(lines.length,2);
+  assert.match(lines[0],/  \|  C\+\+23  \|  Connecting\n$/);
+  assert.match(lines[1],/  \|  C\+\+23  \|  Submitting\n$/);
   view.event({message:oj==='qoj'?'QOJ 提交编号：102':'提交编号：102'});
-  assert.equal(lines.at(-1),'Pending\n');
+  assert.match(lines.at(-1),/  \|  pending\n$/);
  }
 });
 
-test('两种模式的 Connecting、Submitting 和评测阶段均仅旋转前置符号',async()=>{
+test('刷新留空后显示最新进度，关闭视图后取消刷新',async()=>{
  for(const verdictMode of ['normal','contest']){
   const {view,lines}=capture({contest:'42',problem:'A',verdictMode},{isTTY:true,env:{NO_COLOR:''}});
   try{
-   for(const [label,enter] of [
-    ['Connecting',()=>view.status('Connecting')],
-    ['Submitting',()=>view.status('浏览器已领取，正在打开提交页')],
-    ['Pending',()=>view.event({message:'提交编号：102'})],
-    [verdictMode==='contest'?'Pending':'Running on test 3',()=>view.event({message:'评测：Running on test 3',submissionId:102})]
-   ]){
-    enter();
-    const offset=lines.length;
-    await new Promise(resolve=>setTimeout(resolve,150));
-    const tail=(' '+label).length;
-    const ticks=lines.slice(offset);
-    assert.ok(ticks.length>0,label+' 应继续旋转');
-    assert.ok(ticks.every(line=>new RegExp('^\\x1b\\['+(tail+1)+'D.\\x1b\\['+tail+'C$').test(line)),label+' 只旋转首个字符');
-   }
-   assert.equal(lines.filter(line=>line.includes('Connecting')).length,1);
-   assert.equal(lines.filter(line=>line.includes('Submitting')).length,1);
-   assert.equal(lines.filter(line=>line.includes('Pending')).length,1);
-   if(verdictMode==='contest')assert.doesNotMatch(lines.join(''),/test 3/);
-   else assert.match(lines.join(''),/Running on test 3/);
+   view.status('Connecting');
+   assert.match(lines.at(-1),/  \|  Connecting$/);
+   view.status('Submitting');
+   assert.match(lines.at(-1),/  \|  Submitting$/);
+   view.event(verdictCheck);
+   assert.equal(lines.at(-1),'\r\x1b[2K');
+   const blank = lines.length;
+   view.event({message:'提交编号：102'});
+   view.event({message:'评测：Running on test 3',submissionId:102});
+   assert.equal(lines.length,blank);
+   await waitForRefresh();
+   assert.match(lines.at(-1),verdictMode==='contest'?/  \|  pending$/:/  \|  Running on test 3$/);
+   view.event(verdictCheck);
   }finally{view.close();}
   const count=lines.length;
-  await new Promise(resolve=>setTimeout(resolve,150));
-  assert.equal(lines.length,count,'关闭视图后动画应停止');
+  await waitForRefresh();
+  assert.equal(lines.length,count);
  }
 });
 
@@ -129,29 +144,33 @@ test('合并常规准备消息，进度不会因迟到消息回退，正常模�
   view.event({message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
   view.event({message:'已点击提交，正在读取网页上的提交记录和实时评测结果。'});
   view.event({message:'评测：Running on test 1'});
-  assert.deepEqual(lines,['Connecting\n','Submitting\n']);
+  assert.equal(lines.length,3);
+  assert.match(lines[0],/  \|  - +\|  Connecting\n$/);
+  assert.match(lines[1],/  \|  - +\|  Submitting\n$/);
+  assert.match(lines[2],/  \|  C\+\+23  \|  Submitting\n$/);
   view.event({message:'评测：Running on test 2',submissionId:'102'});
   view.status('等待浏览器领取');
   view.event({message:'提交编号：102'});
   view.event({message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
-  assert.deepEqual(lines,['Connecting\n','Submitting\n','Pending\n','Running on test 2\n']);
+  assert.equal(lines.length,4);
+  assert.match(lines.at(-1),/  \|  C\+\+23  \|  Running on test 2\n$/);
  }
 });
 
-test('页面验证提示和错误保留原文，报错后停止旋转',async()=>{
+test('页面验证提示和错误保留原文，查询恢复时重画进度',async()=>{
  const {view,lines,errors}=capture({contest:'42',problem:'A'},{isTTY:true,env:{NO_COLOR:''}});
  view.status('Connecting');
  view.notice('页面需要登录或网页验证，请在浏览器完成。');
  assert.equal(lines.at(-1),'提示  页面需要登录或网页验证，请在浏览器完成。\n');
- view.status('Submitting');
+ view.event(verdictCheck);
+ assert.equal(lines.at(-1),'\r\x1b[2K');
+ await waitForRefresh();
+ assert.match(lines.at(-1),/Connecting$/);
  view.event({message:'网页等待超时，请核对网站记录后重试。',final:true,ok:false});
  assert.deepEqual(errors,['错误  网页等待超时，请核对网站记录后重试。\n']);
- const count=lines.length;
- await new Promise(resolve=>setTimeout(resolve,150));
- assert.equal(lines.length,count);
 });
 
-test('checker 无详情的最终事件也会停止动画',async()=>{
+test('先收到结论时停止动画，无 checker 详情时不重复输出结果',async()=>{
  const {view,lines}=capture({contest:'42',problem:'A'},{isTTY:true});
  const message='提交 102：Accepted | 31 ms | 0 KB';
  view.event({message,phase:'judged'});
@@ -159,7 +178,7 @@ test('checker 无详情的最终事件也会停止动画',async()=>{
  const count=lines.length;
  await new Promise(resolve=>setTimeout(resolve,150));
  assert.equal(lines.length,count);
- assert.equal(lines.filter(line=>line.includes('Run ID')).length,1);
+ assert.equal(lines.filter(line=>line.includes('Accepted')).length,1);
 });
 test('比赛状态栏中通过为绿、尝试未通过为红、零次尝试无色',()=>{
  const lines=[];
@@ -170,7 +189,18 @@ test('比赛状态栏中通过为绿、尝试未通过为红、零次尝试无�
   ]}
  },{output:{isTTY:true,columns:100,write:line=>lines.push(line)},env:{}});
  assert.match(lines[0],/\x1b\[97;41m +A +\x1b\[0m│\x1b\[30;102m +B +\x1b\[0m│\x1b\[97;44m +C +\x1b\[0m/);
+ assert.match(lines[0],/│ +│\x1b\[97;41m +\x1b\[0m│ +│\n/);
  assert.match(lines[0],/│\x1b\[30;102m +2 tries +\x1b\[0m│\x1b\[97;41m +1 try +\x1b\[0m│ +│/);
+});
+
+test('计时状态栏中首次 AC 显示分钟数，未通过显示红色空格，评测中和未尝试留空',()=>{
+ const rows=[];
+ showSubmissionStatus({site:{id:'cf'},history:[],board:{startedAt:Date.now(),problems:[
+  {index:'A',tries:1,solved:true,solvedMinutes:0},{index:'B',tries:1,solved:false,solvedMinutes:27},
+  {index:'C',tries:1,pending:true},{index:'D',tries:0}
+ ]}},{output:{isTTY:true,columns:120,write:value=>rows.push(...value.split('\n'))},env:{}});
+ assert.match(rows[3],/^│ +0 +│\x1b\[30;102m +0 +\x1b\[0m│\x1b\[97;41m +\x1b\[0m│ +│ +│$/);
+ assert.match(rows[4],/\x1b\[97;41m +1 try +\x1b\[0m│\x1b\[97;44m +pending 1 try +\x1b\[0m/);
 });
 
 test('等待结果的题目蓝色 pending，提交记录灰色 pending 或 UNKNOW，已通过的题目保持绿色',()=>{
@@ -198,8 +228,8 @@ test('普通模式四列保留评测原文及颜色，语言列按显示宽度�
   {id:'102',problem:'42A',language:'GNU\u00a0G++23',verdict:'Accepted',time:'140\u00a0ms',memory:'47000 KB',submittedAt:Date.parse('2026-11-11T09:23:00+08:00')},
   {id:'101',problem:'42B',language:'Python 3',verdict:'Wrong answer on test 2',time:'781 ms',memory:'31300 KB',submittedAt:Date.parse('2026-11-11T09:21:00+08:00')}
  ]},{output:{isTTY:true,columns:120,write:value=>{output+=value;}},env:{}});
- assert.match(output,/42A.*GNU G\+\+23.*\x1b\[32mAccepted\x1b\[0m/);
- assert.match(output,/42B.*Python 3.*\x1b\[31mWrong answer on test 2\x1b\[0m/);
+ assert.match(output,/42A.*C\+\+23.*\x1b\[32mAccepted\x1b\[0m/);
+ assert.match(output,/42B.*Python3.*\x1b\[31mWrong answer on test 2\x1b\[0m/);
  assert.doesNotMatch(output,/提交编号|文件|耗时|内存|140 ms|781 ms|47000 KB/);
  const rows=output.replace(/\x1b\[\d+m/g,'').split('\n').filter(line=>line.startsWith('2026-'));
  const separators=row=>Array.from(row.matchAll(/\|/g),match=>match.index);
@@ -222,10 +252,62 @@ test('先输出评测结论，checker 返回后只补充详情',()=>{
  const {view,lines}=capture({contest:'42',problem:'A',language:'GNU G++23'});
  const message='提交 102：Accepted | 31 ms | 0 KB';
  view.event({message,phase:'judged'});
- assert.match(lines.join(''),/Run ID #102.*Accepted[\s\S]*正在读取 checker/);
+ assert.match(lines.join(''),/42A +\|  C\+\+23  \|  Accepted\n$/);
  view.event({message:message+' | 最后测试点 checker：ok',final:true,ok:true});
- assert.equal(lines.filter(line=>line.includes('Run ID #102')).length,1);
+ assert.equal(lines.filter(line=>line.includes('Accepted')).length,1);
  assert.equal(lines.at(-1),'最后测试点 checker  ok\n');
+});
+
+test('实时进度和最终结果复用 Status 的时间、题号和颜色',()=>{
+ const startedAt=Date.parse('2026-11-26T09:00:00+08:00'),submittedAt=startedAt+125000;
+ const board={id:'board',contest:'42',startedAt,problems:[{index:'A',target:'42A',headerColor:'97;44',tries:1}]};
+ const spec={oj:'cf',contest:'42',problem:'A',language:'GNU G++23'};
+ for(const sourceKind of ['contest','problem']){
+  const context={sourceKind,boardId:board.id,target:'42A'};
+  const {view,lines}=capture(spec,{board,context,isTTY:true});
+  try{
+   view.status('Connecting');
+   assert.match(lines.at(-1),/C\+\+23  \|  \x1b\[90mConnecting\x1b\[0m$/);
+   view.event({message:'使用编译器：GNU G++23 14.2 (64 bit, msys2)。正在提交。'});
+   assert.match(lines.at(-1),/C\+\+23  \|  \x1b\[90mSubmitting\x1b\[0m$/);
+   view.event({message:'提交编号：102',submittedAt});
+   view.event({message:'评测：Running on test 2'});
+   const progress=lines.at(-1);
+   const prefix=sourceKind==='contest'?'+00:02:05  |  \x1b[97;44m A \x1b[0m   |  ':'2026-11-26 09:02  |  42A   |  ';
+   assert.ok(progress.startsWith(prefix+'C++23  |  '),progress);
+   assert.match(progress,/Running on test 2\x1b\[0m$/);
+   assert.equal(lines.filter(line=>line.includes('\n')).length,0);
+   view.event({message:'提交 102：Accepted | 31 ms | 0 KB',final:true,ok:true});
+   let status='';
+   showSubmissionStatus({board,addition:{kind:sourceKind},site:{id:spec.oj},history:[
+    {...context,submittedAt,problem:'42A',language:'GNU C++23 (64)',verdict:'Accepted'}
+   ]},{output:{isTTY:true,columns:120,write:value=>{status+=value;}},env:{}});
+   const statusRow=status.split('\n').find(line=>line.startsWith(prefix));
+   assert.ok(statusRow);
+   assert.deepEqual(lines.filter(line=>line.includes('\n')),[statusRow+'\n']);
+  }finally{view.close();}
+ }
+});
+
+test('Status 在普通模式和比赛模式都用黄色显示提交中断',()=>{
+ for(const [contest,label] of [[false,'Submit Error'],[true,'SUBMIT-ERROR']]){
+  let status='';
+  showSubmissionStatus({site:{id:'cf'},contest,history:[
+   {state:'submit-error',verdict:'Submit Error',problem:'42A',language:'C++23'}
+  ]},{output:{isTTY:true,columns:120,write:value=>{status+=value;}},env:{}});
+  assert.ok(status.includes('C++23  |  \x1b[33m'+label+'\x1b[0m\n'));
+ }
+});
+
+test('窄终端的评测进度仍在同一行更新，并优先保留时间和题号',()=>{
+ const {view,lines}=capture({oj:'qoj',contest:'42',problem:'123',language:'GNU G++23 with a long compiler name'},{isTTY:true,columns:70,env:{NO_COLOR:''}});
+ try{
+  view.event({message:'QOJ 提交编号：102',submittedAt:Date.parse('2026-11-26T09:02:00+08:00')});
+  view.event({message:'QOJ 评测：Running on test 2'});
+  assert.match(lines.at(-1),/^2026-11-26 09:02  \|  QOJ #123 \/ 比赛 42  \|  .*… *\|  .*Running/);
+  assert.ok(lines.at(-1).length<70);
+  assert.equal(lines.filter(line=>line.includes('\n')).length,0);
+ }finally{view.close();}
 });
 
 test('快捷键计时的逐题栏显示过题时间与总罚时，历史按所属场次显示相对或绝对时间',()=>{

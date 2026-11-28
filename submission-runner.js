@@ -2,10 +2,11 @@
 const {fork}=require('node:child_process');
 const {randomBytes}=require('node:crypto');
 const {createServer}=require('node:http');
+const {emitKeypressEvents}=require('node:readline');
 const {createBridgeHandler,DEFAULT_BRIDGE_PORT}=require('./bridge');
 const {notifyUntilReceived}=require('./wakeup');
-const {recordSubmission,preferencesFile}=require('./preferences');
-const {problemLabel,readResult,readSubmissionId}=require('./terminal-ui');
+const {recordSubmission,submissionErrorEntry,preferencesFile}=require('./preferences');
+const {problemLabel,changeConsoleMode,readResult,readSubmissionId}=require('./terminal-ui');
 const {contestReport}=require('./extension/verdict');
 
 function listen(server,port){
@@ -30,6 +31,7 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
    .catch(error=>emit({type:'notice',message:'提交记录保存失败：'+error.message}));
  };
  const submission=()=>({id,submittedAt,problem:problemLabel(job),file:job.fileName,language});
+ const emitEvent=event=>emit({type:'event',event:{...event,submittedAt}});
  const entry=state=>({...submission(),state,verdict:state==='pending'?'pending':'UNKNOW',monitorPid:process.pid,deadline});
  const saveVerdict=(result,{rawVerdict,measurements})=>{
   id=result.id;
@@ -54,10 +56,10 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
    event={...event,ok:true,message:judgedSummary+' | '+label+'：无法得知结果'};
   }else if(id)save(entry('unknown'));
   await records;
-  emit({type:'event',event});
+  emitEvent(event);
   await stop(event.ok?0:1);
  };
- const handler=createBridgeHandler({secret,token,job,
+ const handler=createBridgeHandler({secret,token,job:{...job,verdictCheckEvents:true},
   trackingPort:()=>tracker.address().port,
   onAnnounce:route=>{independentTracking=Boolean(route);},
   isCancelled:()=>!posting&&(interrupted||finalizing),
@@ -65,6 +67,7 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
   onReceive:()=>{received=true;receipt.abort();clearTimeout(reminder);emit({type:'status',message:'浏览器已领取，正在打开提交页'});},
   onEvent:event=>{
    if(finalizing||closed)return;
+   if(event.phase==='verdict-check'&&!event.final){emitEvent(event);return;}
    clearTimeout(reminder);
    const compiler=/^使用(?: QOJ )?编译器[：:]\s*(.+?)。正在提交。$/.exec(event.message);
    if(compiler)language=compiler[1];
@@ -84,7 +87,7 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
      saveVerdict(result,event);
     }
    }
-   emit({type:'event',event});
+   emitEvent(event);
    if(event.phase==='judged')return records;
   }
  });
@@ -112,6 +115,21 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
  },timeout);
  void notifyUntilReceived(secret,receipt.signal).catch(error=>emit({type:'notice',message:'通知浏览器失败：'+error.message}));
  return {
+  async cancel(){
+   if(closed||finalizing)return;
+   // Use the worker's confirmed ID so an interrupt cannot race the UI update.
+   if(id){
+    await records;
+    if(!closed&&!finalizing)emit({type:'detached',message:judgedSummary
+     ?'提交成功，评测结果已记录。可用 submit status 查看。'
+     :'提交成功，正在后台跟踪评测结果。可用 submit status 查看。'});
+    return;
+   }
+   finalizing=true;
+   submittedAt??=postedAt??Date.now();
+   save(submissionErrorEntry(submission()));
+   await stop(130);
+  },
   interrupt(){
    if(closed||finalizing)return;
    interrupted=true;
@@ -126,18 +144,38 @@ async function startSubmission({job,context,secret,token,stateFile=preferencesFi
  };
 }
 
+function captureWindowsInterrupt(interrupt){
+ const input=process.stdin;
+ if(process.platform!=='win32'||!input.isTTY)return ()=>{};
+ const wasRaw=input.isRaw,wasFlowing=input.readableFlowing;
+ const onKey=(_text,key)=>{if(key?.ctrl&&key.name==='c')interrupt();};
+ // Read Ctrl+C in Node before cmd.exe can ask to terminate the batch file.
+ changeConsoleMode(input,()=>input.setRawMode(true));
+ if(!input.isRaw)return ()=>{};
+ emitKeypressEvents(input);
+ input.on('keypress',onKey);
+ input.resume();
+ return ()=>{
+  input.off('keypress',onKey);
+  if(!wasFlowing)input.pause();
+  changeConsoleMode(input,()=>input.setRawMode(wasRaw));
+ };
+}
+
 function runSubmission(options,view){
  return new Promise((resolve,reject)=>{
   const monitor=fork(__filename,[],{detached:true,windowsHide:true,stdio:['ignore','ignore','ignore','ipc']});
-  let ended=false;
-  const release=()=>{view.close?.();process.removeListener('SIGINT',interrupt);if(monitor.connected)monitor.disconnect();monitor.unref();};
+  let ended=false,cancelling=false;
+  const release=()=>{restoreInput();view.close?.();process.removeListener('SIGINT',interrupt);if(monitor.connected)monitor.disconnect();monitor.unref();};
   const interrupt=()=>{
-   if(ended)return;
-   ended=true;
-   view.notice('已停止终端等待。已发出的提交会继续跟踪，可用 submit status 查看。');
-   // Closing IPC also notifies the monitor if the parent is killed abruptly.
-   release();resolve(130);
+   if(ended||cancelling)return;
+   cancelling=true;
+   view.close?.();
+   monitor.send({type:'cancel'},error=>{
+    if(error&&!ended){ended=true;release();reject(error);}
+   });
   };
+  const restoreInput=captureWindowsInterrupt(interrupt);
   process.on('SIGINT',interrupt);
   monitor.on('error',error=>{if(ended)return;ended=true;release();reject(error);});
   monitor.on('exit',code=>{
@@ -146,9 +184,10 @@ function runSubmission(options,view){
   });
   monitor.on('message',message=>{
    if(ended)return;
-   if(message.type==='event')view.event(message.event);
-   if(['status','notice','failure'].includes(message.type))view[message.type](message.message);
-   if(message.type==='done'){ended=true;release();resolve(message.code);}
+   if(message.type==='event'&&!cancelling)view.event(message.event);
+   if(['notice','failure'].includes(message.type)||message.type==='status'&&!cancelling)view[message.type](message.message);
+   if(message.type==='detached')view.notice(message.message);
+   if(message.type==='done'||message.type==='detached'){ended=true;release();resolve(cancelling?130:message.code);}
   });
   view.status('Connecting');
   monitor.send({type:'start',...options,token:randomBytes(24).toString('hex')},error=>{
@@ -165,7 +204,13 @@ if(require.main===module){
  };
  process.on('disconnect',()=>{disconnected=true;runner?.interrupt();});
  process.once('message',async options=>{
-  try{runner=await startSubmission(options,emit);if(disconnected)runner.interrupt();}
+  let cancelled=false;
+  process.on('message',message=>{if(message.type==='cancel'){cancelled=true;void runner?.cancel();}});
+  try{
+   runner=await startSubmission(options,emit);
+   if(cancelled)void runner.cancel();
+   else if(disconnected)runner.interrupt();
+  }
   catch(error){emit({type:'failure',message:error.message});emit({type:'done',code:1});}
  });
 }

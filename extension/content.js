@@ -80,7 +80,10 @@ async function monitor(pending){
    await navigate(statusUrl(pending));return;
   }
   if(!hasStatusList(pending)){await sleep(1000);continue;}
-  if(!ready){await pageReady();ready=true;}
+  if(!ready){
+   await pageReady();ready=true;
+   if(pending.verdictCheckEvents)await send({result:{message:'已查询评测状态',phase:'verdict-check'}}).catch(()=>{});
+  }
   const candidates=rows().filter(row=>matchesSubmission(resultRow(row),pending));
   if(candidates.length>1&&!pending.id){await finish('发现多条同题新提交，无法唯一关联本次结果，请核对网站记录。',false);return;}
   const row=candidates[0];
@@ -163,5 +166,8 @@ try{
  await say(`使用编译器：${job.selectedLanguage}。正在提交。`,{phase:'submitting'},statusUrl(job));
  job.postedAt=Date.now();save('cfhelper-pending',job);sessionStorage.removeItem('cfhelper-draft');button.click();
  await sleep(1000);if(document.contains(form))await monitor(job);
-}catch(e){await finish('提交过程停止：'+e.message+'。请核对记录后再重试。',false);}
+}catch(e){
+ // Keep the page notice if the local bridge is no longer reachable.
+ await finish('提交过程停止：'+e.message+'。请核对记录后再重试。',false).catch(()=>{});
+}
 })();

@@ -67,12 +67,13 @@ test('前台在 pending 前退出，切换模式后后台仍保存同一条提�
  assert.equal(final.contestBoard.problems[0].tries,1);
 }));
 
-test('已提交但无法取得结果，超时存为 UNKNOW 且只计一次 try',()=>workerFixture(async({request,read,exit})=>{
+test('已提交但无法取得结果，超时存为 UNKNOW 且只计一次 try',()=>workerFixture(async({request,read,exit,messages})=>{
  await request('job');
  await request('result',{message:'提交编号：102'});
  await until(()=>read().submissionHistory?.[0]?.state==='pending');
  await exit();
  const state=read();assert.equal(state.submissionHistory[0].state,'unknown');assert.equal(state.submissionHistory[0].verdict,'UNKNOW');
+ assert.equal(messages.find(message=>message.event?.message==='提交编号：102').event.submittedAt,state.submissionHistory[0].submittedAt);
  assert.equal(state.submissionHistory[0].language,'GNU G++23');
  assert.equal(state.contestBoard.problems[0].tries,1);assert.equal(state.contestBoard.problems[0].pending,false);
 },{timeout:350}));
@@ -129,7 +130,7 @@ test('评测进程异常退出后 status 会把确认提交的 pending 转为 UN
  assert.equal(state.contestBoard.problems[0].pending,false);
 }));
 
-test('第一份 pending 时 Ctrl+C，下一份同题提交可立即领取且两份结果独立保存',async()=>{
+test('Ctrl+C 在网站确认前取消提交，确认后退出前台并继续后台跟踪',async()=>{
  const fixture=setup();
  const startedAt=Date.now()-4*60000;
  const state=readPreferences(fixture.stateFile);
@@ -170,36 +171,57 @@ test('第一份 pending 时 Ctrl+C，下一份同题提交可立即领取且两�
   await request('claim',undefined,'POST');
   return {port:task.trackingPort,request};
  }
- let finished=false;
  try{
+  const connecting=launch('int main(){}');
+  await until(()=>connecting.messages[0]?.message==='Connecting');
+  connecting.child.send({type:'interrupt'});
+  await until(()=>connecting.exited);
+  assert.equal(connecting.messages.find(message=>message.type==='returned').code,130);
+  const submitting=launch('int main(){}'),form=await claim(submitting);
+  await form.request('job');
+  await form.request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
+  submitting.child.send({type:'interrupt'});
+  await until(()=>submitting.exited);
+  assert.equal(submitting.messages.find(message=>message.type==='returned').code,130);
+  const errors=readPreferences(fixture.stateFile).submissionHistory;
+  assert.equal(errors.length,2);
+  assert.ok(errors.every(entry=>entry.id.startsWith('local-')&&entry.state==='submit-error'));
+  assert.equal(readPreferences(fixture.stateFile).contestBoard.problems[0].tries,0);
+
   const first=launch('int main(){return 1;}'),a=await claim(first);
-  assert.equal((await a.request('job')).source,'int main(){return 1;}');
+  const job=await a.request('job');
+  assert.equal(job.source,'int main(){return 1;}');
+  assert.equal(job.verdictCheckEvents,true);
   await a.request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
   await a.request('result',{message:'提交编号：103',submittedAt:startedAt+60_000});
   await until(()=>first.messages.some(message=>message.type==='event'&&message.message?.message==='提交编号：103'));
+  await a.request('result',{message:'已查询评测状态',phase:'verdict-check'});
+  await until(()=>first.messages.some(message=>message.type==='event'&&message.message?.phase==='verdict-check'));
   first.child.send({type:'interrupt'});
   await until(()=>first.exited);
   assert.equal(first.messages.find(message=>message.type==='returned').code,130);
+  assert.match(first.messages.find(message=>message.type==='notice')?.message,/提交成功，正在后台跟踪评测结果.*submit status/);
+  assert.equal(readPreferences(fixture.stateFile).submissionHistory[0].state,'pending');
+  assert.equal(readPreferences(fixture.stateFile).contestBoard.problems[0].pending,true);
   const second=launch('int main(){return 0;}'),b=await claim(second);
   assert.notEqual(a.port,b.port);
   assert.equal((await b.request('job')).source,'int main(){return 0;}');
   await b.request('result',{message:'使用编译器：GNU G++23。正在提交。',phase:'submitting'});
   await b.request('result',{message:'提交编号：104',submittedAt:startedAt+120_000});
-  await until(()=>readPreferences(fixture.stateFile).submissionHistory?.length===2);
-  const history=()=>readPreferences(fixture.stateFile).submissionHistory.map(({id,verdict})=>[id,verdict]);
+  await until(()=>readPreferences(fixture.stateFile).submissionHistory?.length===4);
+  const history=()=>readPreferences(fixture.stateFile).submissionHistory.slice(0,2).map(({id,verdict})=>[id,verdict]);
   assert.deepEqual(history(),[['104','pending'],['103','pending']]);
   await b.request('result',{message:'提交 104：CORRECT',final:true,ok:true});
   await until(()=>second.exited);
   assert.equal(second.messages.find(message=>message.type==='returned').code,0);
   assert.deepEqual(history(),[['104','CORRECT'],['103','pending']]);
   await a.request('result',{message:'提交 103：WRONG-ANSWER',final:true,ok:true});
-  await until(()=>history()[1][1]==='WRONG-ANSWER');finished=true;
+  await until(()=>history()[1][1]==='WRONG-ANSWER');
   assert.deepEqual(history(),[['104','CORRECT'],['103','WRONG-ANSWER']]);
   const problem=readPreferences(fixture.stateFile).contestBoard.problems[0];
   assert.equal(problem.solved,true);assert.equal(problem.tries,2);assert.equal(problem.penaltyMinutes,22);
  }finally{
   for(const run of foregrounds)if(!run.exited){run.child.kill();await until(()=>run.exited);}
-  if(!finished)await delay(fixture.options.timeout+100);
   fs.rmSync(fixture.directory,{recursive:true,force:true});
  }
 });

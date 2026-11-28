@@ -122,7 +122,7 @@ test('牛客榜单读取网页当前页，校验比赛和来源，保留空字�
 
 function monitor({verdictMode='normal',final='答案正确',cancelled=false,preloaded,failReads=false,secondPage=false}={}){
  let now=10000,reads=0,submits=0;const events=[],store=new Map(),requests=[];
- const key='27121:'+'a'.repeat(48),job={...nowcoderTarget('142560A'),source:'int main(){}',language:'C++(g++ 13)',verdictMode};
+ const key='27121:'+'a'.repeat(48),job={...nowcoderTarget('142560A'),source:'int main(){}',language:'C++(g++ 13)',verdictMode,verdictCheckEvents:true};
  if(preloaded)store.set('ojhelper-nowcoder-task',JSON.stringify({key,job,userId:'7',phase:'posting',baseline:100,postedAt:now,deadline:600000,language:job.language,problemId:323979,...preloaded}));
  const p=page('<html></html>',url+'/A#ojhelper='+key,{
   Date:{now:()=>now},AbortSignal,
@@ -158,6 +158,7 @@ test('牛客提交确认前不发送 Pending，确认后持续主动读取，普
  assert.ok(confirmed>=0&&pending>confirmed);
  assert.equal(p.events.at(-1).ok,true);assert.equal(p.events.at(-1).rawVerdict,'Accepted');
  assert.match(p.events.at(-1).message,/Accepted.*2 ms.*308 KB.*checker：牛客未公开/);
+ assert.equal(p.events.filter(event=>event.phase==='verdict-check').length,2);
  assert.equal(p.store.size,0);
  assert.ok(p.requests.filter(request=>request.route.endsWith('status-list')).every(request=>request.pageSize===20));
 });

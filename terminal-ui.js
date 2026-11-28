@@ -1,6 +1,6 @@
 'use strict';
 const {stripVTControlCharacters}=require('node:util');
-const {contestVerdict,contestReport}=require('./extension/verdict');
+const {contestReport}=require('./extension/verdict');
 
 function clean(text){
  return stripVTControlCharacters(String(text)).replace(/\r\n?/g,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,'');
@@ -14,15 +14,21 @@ function problemLabel(spec){
  return spec.contest+spec.problem;
 }
 
-const contestLabels=new Set([
- 'correct','wrong-answer','timelimit','run-error','compiler-error','memory-limit',
- 'output-limit','no-output','idleness-limit','presentation-error','internal-error',
- 'security-violation','skipped','rejected','challenged','pretests-passed','unknown-result'
-]);
-function finalLabel(verdict){
- if(contestLabels.has(verdict)||/^score: \d+(?:\.\d+)?$/.test(verdict))return verdict;
- if(/^pretests? passed\b/i.test(verdict))return 'pretests-passed';
- return contestVerdict(verdict);
+function languageLabel(value){
+ const text=clean(value??'').trim().replace(/\s+/g,' ');
+ if(/\b(?:c|g|clang)\+\+/i.test(text)){
+  // Compiler versions such as C++(g++ 13) do not identify the language standard.
+  const standard=/\bc\+\+\s*(98|03|11|14|17|20|23|26)\b/i.exec(text)
+   ||/\bg\+\+\s*(98|03|11|14|17|20|23|26)\b/i.exec(text.split(/[(（]/,1)[0]);
+  return 'C++'+(standard?.[1]??'');
+ }
+ const cStandard=/\bc\s*(89|90|95|99|11|17|18|23)\b/i.exec(text);
+ if(cStandard)return 'C'+cStandard[1];
+ if(/^(?:(?:GNU\s+)?GCC\b|(?:GNU\s+)?C(?=\s|$|[(（])|clang\b)/i.test(text))return 'C';
+ const runtime=/\b(python|pypy|java|openjdk|rust)(?![a-z])\s*(\d+(?:\.\d+)*)?/i.exec(text);
+ if(!runtime)return text||'-';
+ const names={python:'Python',pypy:'Python',java:'Java',openjdk:'Java',rust:'Rust'};
+ return names[runtime[1].toLowerCase()]+(runtime[2]??'');
 }
 
 // CF and QOJ extensions already send these messages, including in older versions.
@@ -49,6 +55,15 @@ function terminalMessage(label,message){
  return clean(message).split('\n').map((line,index)=>index?'  '+line:label+'  '+line).join('\n');
 }
 
+function changeConsoleMode(emitter,change){
+ if(process.platform!=='win32')return change();
+ // Windows pseudoconsoles can reject an explicit mode change during cleanup.
+ const onError=error=>{if(error.code!=='EPERM'||error.syscall!=='setRawMode')throw error;};
+ emitter.once('error',onError);
+ try{return change();}
+ finally{emitter.removeListener('error',onError);}
+}
+
 // Conservative width for deciding when overwriting a terminal line is safe.
 function lineWidth(value){
  return Array.from(value,char=>char.charCodeAt(0)<128?1:2).reduce((a,b)=>a+b,0);
@@ -65,11 +80,14 @@ function contestBoardLines(board,tint,columns){
   const waiting=pending&&!solved;
   const marker=waiting?'P':'';
   const text=tries?(waiting?'pending ':'')+tries+(tries===1?' try':' tries'):'';
+  const solvedTime=solved&&Number.isSafeInteger(solvedMinutes)?String(solvedMinutes):'';
+  const failed=tries&&!solved&&!waiting;
+  const color=solved?'30;102':waiting?'97;44':tries?'97;41':0;
   return {
    index,header:headerColor||problemHeaderColors[position%problemHeaderColors.length],
-   solvedTime:Number.isSafeInteger(solvedMinutes)?String(solvedMinutes):'',
+   solvedTime,timeColor:solvedTime||failed?color:0,
    texts:tries?[text,waiting?'pending '+tries:tries+'try',marker+tries,String(tries)]:[''],
-   color:solved?'30;102':pending?'97;44':tries?'97;41':0
+   color
   };
  });
  const perRow=Math.min(15,cells.length)||1;
@@ -87,8 +105,8 @@ function contestBoardLines(board,tint,columns){
   const leading=value=>penaltyWidth?'│'+center(value,penaltyWidth):'';
   lines.push(leading(i===0?'罚时':'')+'│'+row.map(cell=>tint(center(cell.index),cell.header)).join('│')+'│');
   lines.push((penaltyWidth?'├'+'─'.repeat(penaltyWidth)+'┼':'├')+row.map(()=> '─'.repeat(width)).join('┼')+'┤');
-  if(penaltyWidth){
-   const times=row.map(cell=>tint(center(cell.solvedTime),cell.solvedTime?cell.color:0));
+  if(penaltyWidth||row.some(cell=>cell.timeColor)){
+   const times=row.map(cell=>tint(center(cell.solvedTime),cell.timeColor));
    lines.push(leading(i===0?penalty:'')+'│'+times.join('│')+'│');
   }
   lines.push(leading('')+'│'+row.map(cell=>{
@@ -124,6 +142,57 @@ function statusBoardProblem(entry,board,site){
   return entry.problem===problemLabel({oj:site.id,section:board.section,contest:board.contest,problem:problem.index});
  })||null;
 }
+const submissionHeaders=['时间','题号','语言','结果'];
+function submissionRow(entry,board,site,contest,{progress}={}){
+ const savedVerdict=entry.rawVerdict||entry.verdict;
+ const pending=entry.state==='pending';
+ const activity=entry.state==='starting'?{label:progress,color:90}:
+  pending?{label:contest?'pending':progress||'pending',color:90}:
+  entry.state==='unknown'?{label:'UNKNOW',color:90}:
+  entry.state==='submit-error'?{label:contest?'SUBMIT-ERROR':'Submit Error',color:33}:null;
+ const report=activity??contestReport(savedVerdict,{qoj:site.id==='qoj'});
+ const verdict=activity||contest?report.label:savedVerdict;
+ const problem=statusBoardProblem(entry,board,site);
+ const problemColor=problem&&(problem.headerColor||problemHeaderColors[board.problems.indexOf(problem)%problemHeaderColors.length]);
+ const fields=[submissionTime(entry,problem?board:undefined),problem?' '+problem.index+' ':entry.problem,languageLabel(entry.language),verdict];
+ return {fields:fields.map(value=>clean(value==null||value===''?'-':value).replace(/\s/g,' ')),color:report.color,problemColor};
+}
+function submissionWidths(rows){
+ return submissionHeaders.map((header,index)=>Math.max(lineWidth(header),...rows.map(row=>lineWidth(row.fields[index]))));
+}
+function truncateField(value,width){
+ if(lineWidth(value)<=width)return value;
+ let prefix='',remaining=width-lineWidth('…');
+ for(const char of value){
+  remaining-=lineWidth(char);
+  if(remaining<0)break;
+  prefix+=char;
+ }
+ return prefix.trimEnd()+'…';
+}
+function fitSubmissionRow(row,columns){
+ const widths=submissionWidths([row]);
+ const separatorWidth=15;
+ const minimumWidth=submissionHeaders.reduce((total,header)=>total+lineWidth(header),separatorWidth);
+ if(columns<minimumWidth)return {row,widths};
+ let excess=widths.reduce((total,width)=>total+width,separatorWidth)-columns;
+ // Keep the time and problem visible before shortening the less compact columns.
+ for(const index of [2,3,1,0]){
+  if(excess<=0)break;
+  const shrink=Math.min(excess,widths[index]-lineWidth(submissionHeaders[index]));
+  widths[index]-=shrink;
+  excess-=shrink;
+ }
+ const fields=row.fields.map((value,index)=>truncateField(value,widths[index]));
+ return {row:{...row,fields},widths};
+}
+function submissionRowText({fields,color,problemColor},widths,tint){
+ return fields.map((value,index)=>{
+  const text=index===3?tint(value,color):index===1?tint(value,problemColor):value;
+  if(index===3)return text;
+  return text+' '.repeat(Math.max(0,widths[index]-lineWidth(value)));
+ }).join('  |  ');
+}
 function showSubmissionStatus({board,history,site,contest,addition},{output=process.stdout,env=process.env}={}){
  const tint=terminalTint(output,env),lines=[];
  const dashboard=addition?.kind==='contest'||!addition&&!!board;
@@ -134,48 +203,51 @@ function showSubmissionStatus({board,history,site,contest,addition},{output=proc
   lines.push(...contestBoardLines(board,tint,output.isTTY?output.columns||Infinity:Infinity));
  }
  lines.push('── 最近 10 次提交 ──');
- const headers=['时间','题号','语言','结果'];
  if(!history.length)lines.push('暂无提交结果。');
- const rows=history.map(entry=>{
-  const savedVerdict=entry.rawVerdict||entry.verdict;
-  const report=entry.state==='pending'?{label:'pending',color:90}:entry.state==='unknown'?{label:'UNKNOW',color:90}:
-   contestReport(savedVerdict,{qoj:site.id==='qoj'});
-  const verdict=contest||entry.state==='pending'||entry.state==='unknown'?report.label:savedVerdict;
-  const problem=statusBoardProblem(entry,activeBoard,site);
-  const color=problem&&(problem.headerColor||problemHeaderColors[activeBoard.problems.indexOf(problem)%problemHeaderColors.length]);
-  const fields=[submissionTime(entry,problem?activeBoard:undefined),problem?' '+problem.index+' ':entry.problem,entry.language,verdict];
-  return {fields:fields.map(value=>clean(value==null||value===''?'-':value).replace(/\s/g,' ')),color:report.color,problemColor:color};
- });
+ const rows=history.map(entry=>submissionRow(entry,activeBoard,site,contest));
  if(rows.length){
-  const widths=headers.map((header,index)=>Math.max(lineWidth(header),...rows.map(row=>lineWidth(row.fields[index]))));
-  const rowText=(fields,color,problemColor)=>fields.map((value,index)=>{
-   const text=index===3?tint(value,color):index===1&&problemColor?tint(value,problemColor):value;
-   return index===fields.length-1?text:text+' '.repeat(widths[index]-lineWidth(value));
-  }).join('  |  ');
-  lines.push(rowText(headers));
-  for(const {fields,color,problemColor} of rows)lines.push(rowText(fields,color,problemColor));
+  const widths=submissionWidths(rows);
+  lines.push(submissionRowText({fields:submissionHeaders},widths,tint));
+  for(const row of rows)lines.push(submissionRowText(row,widths,tint));
  }
  if(Number.isSafeInteger(board?.startedAt)&&board.startedAt>0)lines.push('当前用时 '+formatElapsed(Date.now()-board.startedAt));
  output.write(lines.join('\n')+'\n');
 }
 
-const pendingFrames=['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
-function createSubmissionView(spec,{output=process.stdout,error=process.stderr,env=process.env}={}){
+function createSubmissionView(spec,{output=process.stdout,error=process.stderr,env=process.env,board,context}={}){
  const interactive=!!output.isTTY&&env.TERM!=='dumb';
  const tint=terminalTint(output,env);
  const contest=spec.verdictMode==='contest';
- let id,language=spec.language,live=false,previous,animation,reportedId,stage=-1,finished=false;
+ const site={id:spec.oj};
+ const activeBoard=context?.sourceKind==='contest'?board:undefined;
+ const startedAt=Date.now();
+ let id,submittedAt,language=spec.language,live=false,previous,liveRow,lastStatus,refreshTimer,reportedId,stage=-1,finished=false;
+
+ function rowFor(fields,options){
+  return submissionRow({...context,submittedAt:submittedAt??startedAt,problem:problemLabel(spec),language,...fields},activeBoard,site,contest,options);
+ }
 
  function clear(){
-  if(live)output.write('\r\x1b[2K');
+  if(live&&!refreshTimer)output.write('\r\x1b[2K');
   live=false;
  }
- function stopAnimation(){
-  clearInterval(animation);
-  animation=undefined;
+ function stopRefresh(){
+  clearTimeout(refreshTimer);
+  refreshTimer=undefined;
+ }
+ function showRefresh(){
+  if(!interactive||finished||stage>=3||!lastStatus)return;
+  if(previous===undefined)status(lastStatus,stage);
+  if(!live||refreshTimer)return;
+  output.write('\r\x1b[2K');
+  refreshTimer=setTimeout(()=>{
+   refreshTimer=undefined;
+   output.write(liveRow);
+  },50);
+  refreshTimer.unref();
  }
  function print(message,stream=output){
-  stopAnimation();
+  stopRefresh();
   clear();
   previous=undefined;
   stream.write(message+'\n');
@@ -184,63 +256,47 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
   message=clean(message);
   if(nextStage===undefined){
    if(message==='Connecting'||message==='等待浏览器领取'){message='Connecting';nextStage=0;}
-   else if(/^pending$/i.test(message)){message='Pending';nextStage=2;}
-   else if(message==='正在读取 checker')nextStage=3;
+   else if(/^pending$/i.test(message)){message='pending';nextStage=2;}
    else {message='Submitting';nextStage=1;}
   }
   // Clicking Submit is not proof that the website accepted the submission.
   if(nextStage===2&&!id){message='Submitting';nextStage=1;}
-  else if(nextStage===2&&contest)message='Pending';
   if(finished||nextStage<stage)return;
   stage=nextStage;
-  if(message===previous)return;
-  previous=message;
-  stopAnimation();
+  lastStatus=message;
+  const {row,widths}=fitSubmissionRow(rowFor({state:stage===2?'pending':'starting'},{progress:message}),interactive?(output.columns||80)-1:Infinity);
+  const plain=submissionRowText(row,widths,value=>value);
+  if(plain===previous)return;
+  previous=plain;
   clear();
-  const tail=lineWidth(' '+message);
-  const fits=()=>interactive&&!message.includes('\n')&&tail+1<(output.columns||80);
-  live=fits();
-  output.write(tint(live?pendingFrames[0]+' '+message:message,36)+(live?'':'\n'));
-  if(live){
-   let frame=1;
-   animation=setInterval(()=>{
-    if(!fits()){stopAnimation();return;}
-    // Rotate only the leading cell, keeping the activity text still.
-    output.write('\x1b['+(tail+1)+'D'+tint(pendingFrames[frame++%pendingFrames.length],36)+'\x1b['+tail+'C');
-   },120);
-   animation.unref();
-  }
+  live=interactive&&lineWidth(plain)<(output.columns||80);
+  liveRow=submissionRowText(row,widths,tint);
+  if(!live)stopRefresh();
+  if(!refreshTimer)output.write(liveRow+(live?'':'\n'));
  }
- function close(){stopAnimation();clear();previous=undefined;}
+ function close(){stopRefresh();clear();previous=lastStatus=undefined;}
  function failure(message){finished=true;print(terminalMessage('错误',message),error);}
 
- function showResult(result){
-  const report=contest?contestReport(result.verdict,{qoj:spec.oj==='qoj'}):null;
-  const normal=contest?null:finalLabel(result.verdict);
-  const color=report?.color??(normal==='correct'?32:normal==='pretests-passed'||/^(?:score: |\d)/.test(normal)?33:31);
-  const verdict=report?.label??result.verdict;
-  const fields=[['Run ID','#'+result.id],['题号',problemLabel(spec)],['结果',verdict]];
-  if(!contest)fields.push(['内存',result.memory||'-'],['时间',result.time||'-']);
-  fields.push(['语言',language]);
-  if(!contest&&result.score)fields.push(['分数',result.score]);
-  const columnLine=fields.map(([key,value])=>key+' '+clean(value)).join('  |  ');
-  const narrow=interactive&&lineWidth(columnLine)>=output.columns;
-  const row=fields.map(([key,value])=>key+' '+(key==='结果'?tint(clean(value),color):clean(value))).join(narrow?'\n  ':'  |  ');
-  print(row);
+ function showResult(result,rawVerdict){
+  submittedAt??=Date.now();
+  const {row,widths}=fitSubmissionRow(rowFor({verdict:result.verdict,rawVerdict}),interactive?(output.columns||80)-1:Infinity);
+  print(submissionRowText(row,widths,tint));
   if(!contest){
    for(const extra of result.extra)print(terminalMessage('详情',extra));
    if(result.checkerLabel)print(terminalMessage(result.checkerLabel,result.checker));
   }
  }
 
- function event({message,final,ok,submissionId,phase}){
+ function event({message,final,ok,submissionId,phase,submittedAt:timestamp,rawVerdict}){
+  if(phase==='verdict-check'&&!final){showRefresh();return;}
   const value=clean(message);
+  if(Number.isSafeInteger(timestamp)&&timestamp>0&&timestamp<=Date.now())submittedAt=timestamp;
   if(phase==='judged'&&!final&&!contest){
    const result=readResult(value);
    if(result&&reportedId!==result.id){
     id=reportedId=result.id;
-    showResult(result);
-    status('正在读取 checker');
+    stage=3;
+    showResult(result,rawVerdict);
    }
    return;
   }
@@ -251,27 +307,29 @@ function createSubmissionView(spec,{output=process.stdout,error=process.stderr,e
     if(result.checkerLabel)print(terminalMessage(result.checkerLabel,result.checker));
     else close();
    }
-   else if(result)showResult(result);
+   else if(result)showResult(result,rawVerdict);
    else if(ok)print(terminalMessage('结果',contest?tint('UNKNOW-ERROR',33):value));
    else failure(value);
    return;
   }
-  const number=readSubmissionId(value)||(/^[1-9]\d*$/.test(String(submissionId))?String(submissionId):undefined);
+  const announcedId=readSubmissionId(value);
+  const number=announcedId||(/^[1-9]\d*$/.test(String(submissionId))?String(submissionId):undefined);
+  const verdict=/^(?:QOJ )?评测[：:]\s*(.*)$/.exec(value);
   if(number){
    id=number;
-   if(stage<2)status('Pending');
-   if(readSubmissionId(value))return;
+   submittedAt??=Date.now();
+   if(stage<2&&!verdict)status('pending');
+   if(announcedId)return;
   }
   const compiler=/^使用(?: QOJ )?编译器[：:]\s*(.+?)。正在提交。$/.exec(value);
   if(compiler){language=compiler[1];status('Submitting');return;}
-  const verdict=/^(?:QOJ )?评测[：:]\s*(.*)$/.exec(value);
-  if(verdict||/^pending$/i.test(value)){status(verdict?.[1]||'Pending',2);return;}
+  if(verdict||/^pending$/i.test(value)){status(verdict?.[1]||'pending',2);return;}
   if(phase==='submitting'||value.startsWith('已点击提交')){status('Submitting');return;}
-  if(value.startsWith('评测已结束，正在通过')){if(!contest)status('正在读取 checker');return;}
+  if(value.startsWith('评测已结束，正在通过'))return;
   if(/^(?:通过正常网页记录提交前的编号|正在读取 QOJ 当前登录账号|已通过 QOJ 正常提交记录页)/.test(value)){status('Submitting');return;}
   print(terminalMessage('提示',value));
  }
  return {event,status,failure,close,notice:message=>print(terminalMessage('提示',message))};
 }
 
-module.exports={createSubmissionView,problemLabel,terminalMessage,showSubmissionStatus,readResult,readSubmissionId};
+module.exports={createSubmissionView,problemLabel,languageLabel,terminalMessage,changeConsoleMode,showSubmissionStatus,readResult,readSubmissionId};

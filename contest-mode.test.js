@@ -76,7 +76,7 @@ for(const qoj of [false,true])test(`${qoj?'QOJ':'CF'} 网页进度没有自动�
  const site=qoj?'ojhelper-qoj':'cfhelper';
  const url=qoj?'https://qoj.ac/contest/42/submissions':'https://codeforces.com/problemset/status?my=on';
  const html=qoj?submission(101,'Running on test 1'):'<table><tr data-submission-id="101"><td class="status-verdict-cell">Running on test 1</td></tr></table>';
- const p=monitorPage(html,url,site,site+'-pending',{id:101,baseline:100,handle:'TestUser',contest:'42',problem:'123',selectedLanguage:'C++23',verdictMode:'normal',postedAt:1000,deadline:20000},()=>{});
+ const p=monitorPage(html,url,site,site+'-pending',{id:101,baseline:100,handle:'TestUser',contest:'42',problem:'123',selectedLanguage:'C++23',verdictMode:'normal',verdictCheckEvents:true,postedAt:1000,deadline:20000},()=>{});
  const selector=qoj?'.uoj-score':'.status-verdict-cell';
  const script=source(qoj?'qoj-content':'content');
  const requests=[];let now=1000;
@@ -90,10 +90,13 @@ for(const qoj of [false,true])test(`${qoj?'QOJ':'CF'} 网页进度没有自动�
  assert.equal(requests[0].pathname,new URL(url).pathname);
  assert.equal(requests[0].searchParams.get('ojhelper_refresh'),String(firstRefreshAt));
  if(!qoj)assert.equal(requests[0].searchParams.get('my'),'on');
+ await p.run(script);
+ assert.equal(requests.length,2);
+ assert.equal(p.events.filter(event=>event.phase==='verdict-check').length,2);
  // The next document can report fresh progress, even if the site's live updater never fires.
  p.document.querySelector(selector).textContent='Running on test 2';
  await p.run(script);
- assert.equal(requests.length,2);
+ assert.equal(requests.length,3);
  p.document.querySelector(selector).textContent=qoj?'AC':'Accepted';
  await p.run(script);
  if(qoj){
@@ -104,7 +107,7 @@ for(const qoj of [false,true])test(`${qoj?'QOJ':'CF'} 网页进度没有自动�
  assert.deepEqual(p.events.filter(event=>/评测：/.test(event.message)).map(event=>event.message),[
   (qoj?'QOJ ':'')+'评测：Running on test 1',(qoj?'QOJ ':'')+'评测：Running on test 2'
  ]);
- assert.equal(p.events.at(-1).ok,true);assert.equal(p.events.at(-1).final,true);assert.equal(requests.length,2);
+ assert.equal(p.events.at(-1).ok,true);assert.equal(p.events.at(-1).final,true);assert.equal(requests.length,3);
 });
 
 test('CF 和 QOJ 的缩写及完整评测名称映射到相同的比赛标签',()=>{

@@ -56,6 +56,7 @@ test('-c 单独使用仍需确认，-n 不提交，配合 -c 时保留新默认�
  set({defaultProblem:'1A'});
  let result=invoke(['A.cpp','-c','-2B'],'n\n');assert.equal(result.status,0,result.stderr);
  assert.match(result.stdout,/确认提交/);assert.match(result.stdout,/已取消/);assert.equal(state().fileProblems[fileKey(source)],'2B');assert.doesNotMatch(result.stdout,/TEST_JOB/);
+ assert.match(result.stdout,/语言  C\+\+23\n/);
  result=invoke(['A.cpp','-c','-3C','-n']);assert.equal(result.status,0,result.stderr);
  assert.doesNotMatch(result.stdout,/确认提交/);assert.equal(state().defaultProblem,'3C');assert.doesNotMatch(result.stdout,/TEST_JOB/);
  fs.unlinkSync(source);

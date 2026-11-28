@@ -47,6 +47,22 @@ test('读取 checker 标签、WA 指定测试点和 AC 单测试点',()=>{
  assert.equal(readChecker({querySelectorAll:()=>[make(1,'ok single test')]},'Accepted'),'ok single test');
 });
 
+test('Gym 评测页断开本机连接时保留网页提示，并处理失败回报的错误',async()=>{
+ const status={...pending,section:'gym',route:'contest',contest:'106725',id:101,postedAt:Date.now()};
+ const store=new Map([['cfhelper-key','27121:'+'a'.repeat(48)],['cfhelper-pending',JSON.stringify(status)]]);
+ const banner={},events=[];
+ const document={title:'Codeforces',createElement:()=>banner,documentElement:{append:()=>{}},querySelector:()=>null,querySelectorAll:()=>[]};
+ const context={document,location:{hash:'',pathname:'/gym/106725/my',search:'?ojhelper_refresh=1000'},URLSearchParams,
+  sessionStorage:{getItem:key=>store.get(key),removeItem:key=>store.delete(key)},chrome:{runtime:{sendMessage:async message=>{
+   events.push(message.result);return {error:'Failed to fetch'};
+  }}}};
+ await vm.runInNewContext(fs.readFileSync(require.resolve('./extension/content'),'utf8'),context);
+ assert.equal(events.length,2);
+ assert.equal(events[1].final,true);assert.equal(events[1].ok,false);assert.equal(events[1].submissionId,101);
+ assert.match(banner.textContent,/提交过程停止：Failed to fetch/);
+ assert.equal(store.size,0);
+});
+
 test('截图所示 Judgement Protocol / Checker Log 无专用 class 时仍读取',()=>{
  const log="wrong answer 1st numbers differ - expected: '-3', found: '0'";
  const root={querySelectorAll:()=>[],innerText:'source code\nJudgement Protocol\nTest: #1, time: 15 ms., memory: 15656 KB, verdict: WRONG_ANSWER\nInput\n4\nOutput\n0\nAnswer\n-3\nChecker Log\nCopy\n'+log};

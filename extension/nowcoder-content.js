@@ -59,6 +59,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
     if(++errors>=3)throw error;
     await sleep(2000);continue;
    }
+   if(task.job.verdictCheckEvents)await say('已查询评测状态',{phase:'verdict-check'}).catch(()=>{});
    const candidates=runs.filter(run=>Number(run.id)>task.baseline&&run.submittedAt>=task.postedAt-5000&&(!task.id||run.id===task.id));
    if(!task.id&&candidates.length>1)throw Error('牛客同题出现多条新提交，无法唯一确认本次编号；请核对网站记录。');
    const run=candidates[0];

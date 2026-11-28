@@ -5,6 +5,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
  if(match){sessionStorage.setItem('ojhelper-qoj-key',match[1]);history.replaceState(null,'',location.pathname+location.search);}
  const key=sessionStorage.getItem('ojhelper-qoj-key');if(!key)return;
  const send=message=>ojBrowser.runtime.sendMessage({key,oj:'qoj',...message});
+ const reportCheck=()=>send({result:{message:'已查询评测状态',phase:'verdict-check'}}).catch(()=>{});
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const listRefreshIntervals=[1500,2500,5000];
  const progressPollIntervals=[1000,2000,3000];
@@ -69,6 +70,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
   if(job.resultSummary&&!contestMode){await finishChecker(job);return;}
   const listOpenedAt=Date.now();
   const refreshAt=listOpenedAt+verdictRefreshInterval(job.postedAt,listOpenedAt,listRefreshIntervals);
+  let checkedList=false;
   while(Date.now()<job.deadline){
    await waitFor(()=>true,job.deadline);
    const form=document.querySelector('#form-answer');
@@ -81,6 +83,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
     save('ojhelper-qoj-pending',job);location.replace(submissions);return;
    }
    const candidates=qojSubmissionRows(document).filter(record=>sameTarget(record,job));
+   if(!checkedList&&job.verdictCheckEvents){checkedList=true;await reportCheck();}
    if(candidates.length>1&&!job.id)throw Error('QOJ 出现多条同题新提交，无法唯一关联本次结果');
    const record=candidates[0];
    if(record){
@@ -96,6 +99,7 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
       if(!job.progressDisabled&&now>=(job.nextProgressAt||0)&&now<refreshAt){
        const status=await queryProgress(job,now,refreshAt);
        progressApiStopped=status?.unavailable===true;
+       if(status&&!progressApiStopped&&job.verdictCheckEvents)await reportCheck();
        if(progressApiStopped)await say('QOJ 进度接口已停止轮询，后续从提交列表读取评测状态。');
        if(status?.judged){save('ojhelper-qoj-pending',job);location.replace(verdictRefreshUrl(submissions,Date.now()));return;}
        if(status?.text)job.progressText=status.text;
@@ -160,5 +164,5 @@ var ojBrowser=globalThis.browser??globalThis.chrome;
   await say('使用 QOJ 编译器：'+option.textContent.trim()+'。正在提交。',{phase:'submitting'});
   job.postedAt=Date.now();save('ojhelper-qoj-pending',job);sessionStorage.removeItem('ojhelper-qoj-draft');source.button.click();
   await sleep(1000);if(document.contains(source.form))await monitor(job);
- }catch(error){await finish('QOJ 提交过程停止：'+error.message+'。请先核对网站记录后再重试。',false);}
+ }catch(error){await finish('QOJ 提交过程停止：'+error.message+'。请先核对网站记录后再重试。',false).catch(()=>{});}
 })();

@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {handle}=require('./native-host');
 const {saveStatement}=require('./open');
-const {defaultFor,readPreferences,selectVerdictMode,selectOj,submissionStatusContext,recordSubmission,refreshSubmissionStatus,newContestBoard,updatePreferences,fileKey}=require('./preferences');
+const {defaultFor,readPreferences,selectVerdictMode,selectOj,submissionStatusContext,submissionErrorEntry,recordSubmission,refreshSubmissionStatus,newContestBoard,updatePreferences,fileKey}=require('./preferences');
 const samples=[{input:'1',output:'2'}];
 
 async function fixture(run){
@@ -14,6 +14,25 @@ async function fixture(run){
   await run({directory,stateFile,opened,add});
  }finally{for(const file of await fs.readdir(directory))await fs.unlink(path.join(directory,file));await fs.rmdir(directory);}
 }
+
+test('恢复赛时记录时保留 Ctrl+C 记录，晚到的判定不增加罚时',()=>fixture(async({stateFile,add})=>{
+ const startedAt=Date.now()-600000,endsAt=startedAt+3600000,participant='virtual:tester';
+ const {importId}=await add({action:'prepare-import',oj:'cf',url:'https://codeforces.com/contest/42',problems:[{index:'A'}],earlyMapping:true,recoverSession:{participant,endsAt,virtual:true}});
+ const recover=submissions=>add({action:'recover-contest-submissions',oj:'cf',importId,session:{startedAt,endsAt,participant,submissions}});
+ await recover([]);
+ const context=submissionStatusContext(readPreferences(stateFile),{oj:'cf',contest:'42',problem:'A'});
+ const cancelled=submissionErrorEntry({id:'100',submittedAt:startedAt+60000,problem:'42A'});
+ const local=submissionErrorEntry({submittedAt:startedAt+90000,problem:'42A'});
+ for(const entry of [cancelled,local])await recordSubmission(context,entry.id,entry,stateFile);
+ await recover([
+  {id:'100',index:'A',submittedAt:cancelled.submittedAt,state:'final',verdict:'Wrong answer'},
+  {id:'101',index:'A',submittedAt:startedAt+120000,state:'final',verdict:'Accepted'}
+ ]);
+ const state=readPreferences(stateFile);
+ assert.deepEqual(state.submissionHistory.map(entry=>[entry.id,entry.state]),[['101','final'],[local.id,'submit-error'],['100','submit-error']]);
+ assert.equal(state.contestBoard.problems[0].tries,2);
+ assert.equal(state.contestBoard.problems[0].penaltyMinutes,2);
+}));
 
 test('CF 比赛模式只更新提交映射，切回正常模式恢复模板和样例',()=>fixture(async({directory,stateFile,opened,add})=>{
  await selectOj('qoj',stateFile);

@@ -62,16 +62,16 @@ test('submit status 按当前模式显示同一份提交历史，clear 清除提
   const status=run('cli.js',['status']);
   assert.equal(status.status,0,status.stderr);
   assert.match(status.stdout,/过题 1\/3/);
-  const boardPattern=/│ +A +│ +B +│ +C +│\r?\n├.*\r?\n│ +2 tries +│ +1 try +│ +│/;
+  const boardPattern=/│ +A +│ +B +│ +C +│\r?\n├.*\r?\n│ +│ +│ +│\r?\n│ +2 tries +│ +1 try +│ +│/;
   assert.match(status.stdout,boardPattern);
-  assert.match(status.stdout,/\| +A +\| +GNU G\+\+23 +\| +CORRECT[\s\S]*\| +B +\| +Python 3 +\| +WRONG-ANSWER/);
+  assert.match(status.stdout,/\| +A +\| +C\+\+23 +\| +CORRECT[\s\S]*\| +B +\| +Python3 +\| +WRONG-ANSWER/);
   assert.doesNotMatch(status.stdout,/Codeforces|42A|42B|#103|A\.cpp|B\.cpp/);
   assert.doesNotMatch(status.stdout,/test 9|耗时|62 ms|100 KB/);
   assert.equal(run('mode.js',['normal']).status,0);
   const normal=run('cli.js',['status']);
   assert.equal(normal.status,0,normal.stderr);
   assert.match(normal.stdout,boardPattern);
-  assert.match(normal.stdout,/\| +A +\| +GNU G\+\+23 +\| +Accepted[\s\S]*\| +B +\| +Python 3 +\| +Wrong answer on test 9/);
+  assert.match(normal.stdout,/\| +A +\| +C\+\+23 +\| +Accepted[\s\S]*\| +B +\| +Python3 +\| +Wrong answer on test 9/);
   assert.match(normal.stdout,/\| +B +\| +- +\| +TIME-LIMIT/);
   assert.doesNotMatch(normal.stdout,/62 ms|100 KB/);
   assert.equal(run('mode.js',['contest']).status,0);
@@ -127,7 +127,7 @@ test('题目页的提交来源和语言被保存，CLI 切换 contest 只改变�
   const contest=run('cli.js',['status']);assert.equal(contest.status,0,contest.stderr);
   const row=output=>output.split(/\r?\n/).find(line=>/^\d{4}-\d\d-\d\d /.test(line)).split(/  \|  /);
   assert.deepEqual(row(normal.stdout).slice(0,3),row(contest.stdout).slice(0,3));
-  assert.equal(row(normal.stdout)[1].trim(),'42A');assert.equal(row(normal.stdout)[2].trim(),'GNU G++23');
+  assert.equal(row(normal.stdout)[1].trim(),'42A');assert.equal(row(normal.stdout)[2].trim(),'C++23');
   assert.equal(row(normal.stdout)[3],'Wrong answer on test 2');assert.equal(row(contest.stdout)[3],'WRONG-ANSWER');
   assert.deepEqual(readPreferences(stateFile).submissionHistory,history);
  }finally{cleanup();}

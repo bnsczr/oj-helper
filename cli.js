@@ -2,10 +2,28 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const readline=require('node:readline/promises');
+const {PassThrough}=require('node:stream');
 const {runSubmission}=require('./submission-runner');
-const {createSubmissionView,problemLabel,terminalMessage,showSubmissionStatus}=require('./terminal-ui');
-const {parseProblem,cfProblemKey,readPreferences,languageFor,languageType,defaultFor,resetCliState,saveDefault,ojModeFor,requireAvailableOj,profileFor,updateOjPreferences,verdictModeFor,submissionStatusContext,refreshSubmissionStatus}=require('./preferences');
+const {createSubmissionView,problemLabel,languageLabel,terminalMessage,changeConsoleMode,showSubmissionStatus}=require('./terminal-ui');
+const {parseProblem,cfProblemKey,readPreferences,languageFor,languageType,defaultFor,resetCliState,saveDefault,ojModeFor,requireAvailableOj,profileFor,updateOjPreferences,verdictModeFor,submissionStatusContext,refreshSubmissionStatus,submissionErrorEntry,recordSubmission}=require('./preferences');
 const secretFile=path.join(__dirname,'.bridge-secret');
+function openConfirmation(){
+ const input=process.stdin,output=process.stdout;
+ if(process.platform!=='win32'||!input.isTTY||!output.isTTY)return {rl:readline.createInterface({input,output})};
+ const wasRaw=input.isRaw;
+ changeConsoleMode(input,()=>input.setRawMode(true));
+ if(!input.isRaw)return {rl:readline.createInterface({input,output,terminal:false})};
+ // Keep the console in the same mode when passing input from the prompt to the monitor.
+ const proxy=new PassThrough();
+ const forward=chunk=>proxy.write(chunk);
+ input.on('data',forward);
+ const rl=readline.createInterface({input:proxy,output,terminal:true});
+ rl.once('close',()=>input.off('data',forward));
+ return {rl,restore:()=>{
+  input.pause();
+  changeConsoleMode(input,()=>input.setRawMode(wasRaw));
+ }};
+}
 function getSecret(){try{return fs.readFileSync(secretFile,'utf8').trim();}catch(e){if(e.code!=='ENOENT')throw e;const secret=crypto.randomBytes(32).toString('hex');fs.writeFileSync(secretFile,secret,{flag:'wx',mode:0o600});return secret;}}
 function parse(file){const m=/^([1-9]\d*)([A-Za-z]\d*)$/.exec(path.parse(file).name);if(!m)throw Error('文件名应为 1A.cpp、123B1.py 等');const ext=path.extname(file).toLowerCase();const langs={'.cpp':'C++','.cc':'C++','.c':'C','.py':'Python','.java':'Java','.rs':'Rust'};if(!langs[ext])throw Error('不支持的文件类型');return {contest:m[1],problem:m[2].toUpperCase(),language:langs[ext]};}
 function resolveSourceFile(input,state,{cwd=process.cwd()}={}){
@@ -49,7 +67,7 @@ async function confirmSubmission(rl,spec,{saveProblem=value=>updateOjPreferences
  if(changeProblem!==undefined)await change(changeProblem);
  if(answer!==undefined){
   log(terminalMessage('题号',problemLabel(spec)));
-  log(terminalMessage('语言',spec.language));
+  log(terminalMessage('语言',languageLabel(spec.language)));
   if(answer==='n')return false;
   if(answer!=='y')throw Error('无效的确认选项');
   if(!(spec.oj==='qoj'?spec.problem:spec.contest))throw Error('没有默认题号，请使用 -c 指定题号后再提交');
@@ -57,7 +75,7 @@ async function confirmSubmission(rl,spec,{saveProblem=value=>updateOjPreferences
  }
  while(true){
   log(terminalMessage('题号',problemLabel(spec)));
-  log(terminalMessage('语言',spec.language));
+  log(terminalMessage('语言',languageLabel(spec.language)));
   const answer=(await rl.question('确认提交  [y] 提交  [n] 取消  [c] 修改默认题号 > ')).trim().toLowerCase();
   if(answer==='c'){
    const value=await rl.question(spec.oj==='nowcoder'?'牛客比赛题号（例如 142560A）或题目网址 > ':spec.oj==='qoj'?'QOJ 数字题号或题目网址 > ':'CF 题号（例如 2278F）或 Gym 题目网址 > ');
@@ -97,12 +115,16 @@ async function main(){
  const spec={oj:mode.id,...(target?parseProblem(target,mode.id):{}),language:options.language||language,fileName:path.basename(file)};
  const source=options.answer==='n'?undefined:fs.readFileSync(file,'utf8');if(source!==undefined&&!source.trim())throw Error('源码为空');
  if(options.browser)console.log('后台模式使用已配对的浏览器，忽略 --browser。');
- let rl,confirmed;
+ let rl,confirmed,restoreInput;
+ const confirmation=new AbortController();
  // Save a -c target before opening stdin, so piped confirmation is not consumed
  // while the preference write is waiting for its lock.
  const prompt={question:label=>{
-  rl??=readline.createInterface({input:process.stdin,output:process.stdout});
-  return rl.question(process.stdout.isTTY?label:label.trimEnd()+'\n');
+  if(!rl){
+   ({rl,restore:restoreInput}=openConfirmation());
+   rl.on('SIGINT',()=>confirmation.abort());
+  }
+  return rl.question(process.stdout.isTTY?label:label.trimEnd()+'\n',{signal:confirmation.signal});
  }};
  try{
   if(options.answer!=='y'){
@@ -111,16 +133,40 @@ async function main(){
    console.log(terminalMessage('模式',verdictModeFor(state)==='contest'?'比赛':'正常'));
   }
   confirmed=await confirmSubmission(prompt,spec,{saveProblem:value=>saveDefault(file,value,undefined,mode.id),answer:options.answer,problem:options.problem,log:options.answer==='y'?()=>{}:console.log});
- }finally{rl?.close();}
- if(!confirmed){console.log(terminalMessage('提交','已取消'));return;}
- const confirmedState=await refreshSubmissionStatus(),current=profileFor(confirmedState,mode.id);
- spec.verdictMode=verdictModeFor(confirmedState);
- const statusContext=submissionStatusContext(confirmedState,spec);
- const view=createSubmissionView(spec);
- const monitor=runSubmission({secret:getSecret(),job:{...spec,source},context:statusContext},view);
- const saveLanguage=updateOjPreferences({languages:{...current.languages,[languageType(file)]:spec.language}},mode.id,undefined,statusContext.version)
-  .catch(error=>view.notice('编译器偏好保存失败：'+error.message));
- process.exitCode=await monitor;
- await saveLanguage;
+ }catch(error){
+  if(!confirmation.signal.aborted)throw error;
+  if(process.stdout.isTTY)process.stdout.write('\n');
+  if(spec.problem){
+   const context=submissionStatusContext(readPreferences(),spec);
+   const entry=submissionErrorEntry({submittedAt:Date.now(),problem:problemLabel(spec),file:spec.fileName,language:spec.language});
+   await recordSubmission(context,entry.id,entry);
+  }
+  process.exitCode=130;
+ }finally{
+  if(rl)changeConsoleMode(rl,()=>rl.close());
+  if(!confirmed)restoreInput?.();
+ }
+ if(confirmation.signal.aborted){
+  // A pending Windows console read can keep Node alive after stdin is paused.
+  if(restoreInput)process.exit(130);
+  return;
+ }
+ if(!confirmed){
+  console.log(terminalMessage('提交','已取消'));
+  if(restoreInput)process.exit(0);
+  return;
+ }
+ try{
+  const confirmedState=await refreshSubmissionStatus(),current=profileFor(confirmedState,mode.id);
+  spec.verdictMode=verdictModeFor(confirmedState);
+  const statusContext=submissionStatusContext(confirmedState,spec);
+  const view=createSubmissionView(spec,{board:current.contestBoard,context:statusContext});
+  const monitor=runSubmission({secret:getSecret(),job:{...spec,source},context:statusContext},view);
+  const saveLanguage=updateOjPreferences({languages:{...current.languages,[languageType(file)]:spec.language}},mode.id,undefined,statusContext.version)
+   .catch(error=>view.notice('编译器偏好保存失败：'+error.message));
+  process.exitCode=await monitor;
+  await saveLanguage;
+ }finally{restoreInput?.();}
+ if(restoreInput)process.exit(process.exitCode);
 }
 if(require.main===module)main().catch(e=>{console.error(terminalMessage('错误',e.message));process.exitCode=1;});module.exports={parse,parseSubmissionArgs,confirmSubmission,resolveSourceFile};

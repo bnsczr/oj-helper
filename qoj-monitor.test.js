@@ -91,13 +91,14 @@ const progressResponse=(html,judged=false)=>({ok:true,status:200,headers:{get:()
 
 test('QOJ 普通模式通过官方进度入口显示测试点，完成后从列表确认结果',async()=>{
  let polls=0;
- const p=tracker({verdictMode:'normal'},async()=>++polls===1?progressResponse('<td colspan="233"><div class="uoj-status-details-img-div"><img src="/images/utility/qpx_n/b37.gif"></div><div class="uoj-status-details-text-div">Judging Test #1</div></td>'):polls===2?progressResponse('<strong>Judging Test #3</strong>'):progressResponse('Judged',true));
+ const p=tracker({verdictMode:'normal',verdictCheckEvents:true},async()=>++polls===1?progressResponse('<td colspan="233"><div class="uoj-status-details-img-div"><img src="/images/utility/qpx_n/b37.gif"></div><div class="uoj-status-details-text-div">Judging Test #1</div></td>'):polls===2?progressResponse('<strong>Judging Test #3</strong>'):progressResponse('Judged',true));
  await p.run(listRow(101,'Judging'));
  assert.equal(polls,2);assert.equal(p.now(),2500);
  await p.run(listRow(101,'Judging'));
  assert.equal(polls,3);assert.equal(p.now(),3000);
  assert.deepEqual(p.requests.map(request=>request.at),[1000,2000,3000]);
  assert.deepEqual(p.timeouts,[1500,500,1000]);
+ assert.equal(p.events.filter(event=>event.phase==='verdict-check').length,5);
  for(const {url,options} of p.requests){
   assert.equal(new URL(url).pathname,'/submission-status-details');
   assert.deepEqual(new URL(url).searchParams.getAll('get[]'),['101']);
